@@ -1050,6 +1050,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
 // ───────────────────────── Conexión Kame ─────────────────────────
 const SUGERIDOS = ['/api/Contabilidad/getCuentaxCobrar', '/api/Contabilidad/getLibroDiario']
 function ConexionKame() {
+  const [ultSync, setUltSync] = useState<any | null | undefined>(undefined)
+  useEffect(() => { supabase.from('fin_sync_log').select('*').order('id', { ascending: false }).limit(1).then(({ data }) => setUltSync(data?.[0] || null)) }, [])
   const [ruta, setRuta] = useState('/api/Contabilidad/getCuentaxCobrar'); const [metodo, setMetodo] = useState<'GET' | 'POST'>('GET')
   const [query, setQuery] = useState('{"fechaVencimientoDesde":"2026-01-01","fechaVencimientoHasta":"2026-12-31"}'); const [cuerpo, setCuerpo] = useState('{}')
   const [pref, setPref] = useState('/api/Contabilidad,/api/Compras,/api/Ventas,/api/Tesoreria,/api/Informes,/api/Maestros')
@@ -1122,6 +1124,10 @@ function ConexionKame() {
   const parse = (t: string) => { try { return JSON.parse(t || '{}') } catch { return {} } }
   return (
     <div style={card}>
+      <div style={{ background: ultSync && !ultSync.ok ? '#fef3f2' : '#f0fdf4', borderRadius: 10, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>
+        <b>Sincronización automática</b> (cada madrugada: Kame y BUK del mes actual y el anterior, más cuentas por cobrar). {ultSync === undefined ? 'Cargando…' : ultSync === null ? 'Aún no se ha ejecutado; la primera corrida es esta madrugada.' : <>Última: {new Date(ultSync.ejecutado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago' })} · {ultSync.ok ? '✓ todo bien' : '⚠ con errores'}
+          {!ultSync.ok && <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12 }}>{(ultSync.detalle?.resultados || []).filter((r: any) => !r.ok).map((r: any, i: number) => <li key={i}>{r.trabajo}: {r.error}</li>)}</ul>}</>}
+      </div>
       <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Conexión con la API de Kame</h2>
       <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>Las credenciales están solo en el servidor (variables KAME_CLIENT_ID y KAME_CLIENT_SECRET en Vercel). Esta pantalla sirve para probar la conexión y descubrir qué endpoints responden.</p>
       <div style={{ background: '#f0f9ff', borderRadius: 12, padding: 12, marginBottom: 16 }}>

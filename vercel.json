@@ -3,5 +3,8 @@
     "deploymentEnabled": {
       "contabilidad-base": false
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/finanzas/cron", "schedule": "0 6 * * *" }
+  ]
 }

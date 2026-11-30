@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin'
 
 // Conexión con la API de Kame (solo administradores).
 // Las credenciales viven únicamente en variables de entorno del servidor: KAME_CLIENT_ID y KAME_CLIENT_SECRET.
+import { claveCron } from '@/lib/claveCron'
 export const maxDuration = 60
 const BASE = 'https://api.kameone.cl'
 let cache: { token: string, vence: number } | null = null
@@ -23,14 +24,18 @@ async function obtenerToken(): Promise<string> {
 
 export async function POST(req: NextRequest) {
   try {
-    const jwt = (req.headers.get('authorization') || '').replace('Bearer ', '')
-    if (!jwt) return NextResponse.json({ error: 'No autenticado.' }, { status: 401 })
-    const { data: { user }, error: eAuth } = await supabaseAdmin.auth.getUser(jwt)
-    if (eAuth || !user) return NextResponse.json({ error: 'Sesión inválida.' }, { status: 401 })
-    const { data: perfil } = await supabaseAdmin.from('usuarios').select('rol').eq('auth_id', user.id).single()
-    if (perfil?.rol !== 'admin') return NextResponse.json({ error: 'Solo administradores.' }, { status: 403 })
-
     const b = await req.json()
+    // Llamadas internas de la sincronización nocturna: se autentican con una clave derivada del servidor (no hay secretos nuevos) y solo pueden usar estas acciones.
+    const clave = req.headers.get('x-cron-key')
+    const esCron = !!clave && clave === claveCron() && ['sync_pagina', 'buk_sync_mes', 'cxc_sync'].includes(String(b.accion))
+    if (!esCron) {
+      const jwt = (req.headers.get('authorization') || '').replace('Bearer ', '')
+      if (!jwt) return NextResponse.json({ error: 'No autenticado.' }, { status: 401 })
+      const { data: { user }, error: eAuth } = await supabaseAdmin.auth.getUser(jwt)
+      if (eAuth || !user) return NextResponse.json({ error: 'Sesión inválida.' }, { status: 401 })
+      const { data: perfil } = await supabaseAdmin.from('usuarios').select('rol').eq('auth_id', user.id).single()
+      if (perfil?.rol !== 'admin') return NextResponse.json({ error: 'Solo administradores.' }, { status: 403 })
+    }
     if (b.accion === 'token') {
       const t = await obtenerToken()
       return NextResponse.json({ ok: true, mensaje: `Token obtenido correctamente (${t.length} caracteres).` })

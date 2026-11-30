@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { claveCron } from '@/lib/claveCron'
+
+// Sincronización nocturna (la dispara Vercel Cron, ver vercel.json): Kame (libro diario del mes actual y el anterior),
+// BUK (remuneraciones de los mismos meses) y cuentas por cobrar. Cada trabajo corre en paralelo y el resultado queda en fin_sync_log.
+export const maxDuration = 60
+
+const mesesSantiago = () => {
+  const hoy = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }))
+  const f = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  return [f(hoy), f(new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1))]
+}
+const rango = (mes: string) => { const [y, m] = mes.split('-').map(Number); const ult = new Date(y, m, 0).getDate(); return { desde: `${mes}-01`, hasta: `${mes}-${String(ult).padStart(2, '0')}` } }
+
+export async function GET(req: NextRequest) {
+  // Vercel Cron llama con este agente; el trabajo solo lee de Kame/BUK y guarda en la base, no expone datos.
+  if (!/vercel-cron/i.test(req.headers.get('user-agent') || '')) return NextResponse.json({ error: 'No autorizado.' }, { status: 401 })
+  const origen = `https://${req.headers.get('host')}`
+  const llamar = async (cuerpo: Record<string, unknown>) => {
+    const r = await fetch(`${origen}/api/finanzas/kame`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-key': claveCron() }, body: JSON.stringify(cuerpo) })
+    const j: any = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`); return j
+  }
+  const libro = async (mes: string) => {
+    const { desde, hasta } = rango(mes); let guardadas = 0
+    for (let page = 1; page <= 15; page++) { const j = await llamar({ accion: 'sync_pagina', desde, hasta, page }); guardadas += j.guardadas || 0; if (!j.hayMas) break }
+    return { mes, guardadas }
+  }
+  const [actual, anterior] = mesesSantiago()
+  const trabajos: [string, () => Promise<any>][] = [
+    [`kame ${actual}`, () => libro(actual)], [`kame ${anterior}`, () => libro(anterior)],
+    [`buk ${actual}`, () => llamar({ accion: 'buk_sync_mes', mes: actual })], [`buk ${anterior}`, () => llamar({ accion: 'buk_sync_mes', mes: anterior })],
+    ['por cobrar', () => llamar({ accion: 'cxc_sync' })],
+  ]
+  const res = await Promise.all(trabajos.map(async ([n, f]) => { try { return { trabajo: n, ok: true, ...(await f()) } } catch (e: any) { return { trabajo: n, ok: false, error: String(e.message || e).slice(0, 200) } } }))
+  const ok = res.every(r => r.ok)
+  await supabaseAdmin.from('fin_sync_log').insert({ ok, detalle: { resultados: res } })
+  return NextResponse.json({ ok, resultados: res })
+}

@@ -207,6 +207,35 @@ export async function POST(req: NextRequest) {
         conceptos: porConcepto,
       }, null, 2).slice(0, 20000) })
     }
+    if (b.accion === 'cxc_resumen') {
+      // Diagnóstico: resume getCuentaxCobrar por cuenta y tipo de documento (sin datos personales), para ver dónde están las facturas de clientes.
+      const desde = String(b.desde || '2026-01-01'), hasta = String(b.hasta || '2026-12-31')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return NextResponse.json({ error: 'Fechas inválidas.' }, { status: 400 })
+      const t = await obtenerToken()
+      const todas: any[] = []; const paginas: string[] = []; let extra: any = null
+      for (let page = 1; page <= 12; page++) {
+        const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+        const j: any = await r.json().catch(() => null)
+        if (!r.ok || !j || j.Estado === 'Error') return NextResponse.json({ error: 'Kame respondió con error: ' + JSON.stringify(j).slice(0, 300) }, { status: 502 })
+        const it: any[] = j.items || []
+        if (page === 1) extra = Object.fromEntries(Object.entries(j).filter(([k]) => k !== 'items'))
+        const firma = it.length ? `${it[0].Cuenta}|${it[0].Rut}|${it[0].FolioDocumento}|${it[0].Fecha}` : 'vacia'
+        if (paginas.includes(firma) && firma !== 'vacia') break   // la API ignoró la paginación y repite la misma página
+        paginas.push(firma); todas.push(...it)
+        if (it.length < 1000) break
+      }
+      const por = new Map<string, any>()
+      todas.forEach(x => {
+        const k = `${x.Cuenta} · ${x.NombreCuenta}`; const o = por.get(k) || { filas: 0, total: 0, cobrado: 0, saldo: 0, conSaldo: 0, documentos: {} as Record<string, number> }
+        o.filas++; o.total += Number(x.Total) || 0; o.cobrado += Number(x.TotalCP) || 0; o.saldo += Number(x.Saldo) || 0; if (Math.abs(Number(x.Saldo) || 0) > 0.5) o.conSaldo++
+        o.documentos[x.Documento] = (o.documentos[x.Documento] || 0) + 1; por.set(k, o)
+      })
+      const cuentas = Object.fromEntries([...por.entries()].sort())
+      const clientes = todas.filter(x => /FACTURA/i.test(String(x.Documento)) && !/^1\.01\.01/.test(String(x.Cuenta)))
+      const muestra = clientes.slice(0, 3).map(x => ({ Cuenta: x.Cuenta, Documento: x.Documento, Folio: x.FolioDocumento, Fecha: x.Fecha, Venc: x.FechaVencimiento, Total: x.Total, TotalCP: x.TotalCP, Saldo: x.Saldo, camposExtra: Object.keys(x).join(',') }))
+      const txt = JSON.stringify({ filasTotales: todas.length, paginasLeidas: paginas.length, otrosCamposDeLaRespuesta: extra, cuentas, muestraFacturas: muestra }, null, 2)
+      return NextResponse.json({ ok: true, status: 200, tipo: 'resumen', largo: txt.length, respuesta: txt })
+    }
     if (b.accion === 'sync_pagina') {
       // Trae UNA página (1000 líneas) del Libro Diario y guarda las cuentas de ingresos (3.x) y egresos (4.x).
       const desde = String(b.desde || ''), hasta = String(b.hasta || ''), page = Math.max(1, Number(b.page) || 1)

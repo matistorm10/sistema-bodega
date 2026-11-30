@@ -157,6 +157,15 @@ export async function POST(req: NextRequest) {
         if (!unidad_id) sinMapa.add(centro || '(sin centro)')
         return { periodo: mes, rut: String(x.rut || ''), nombre: f?.nombre || null, cargo: cargo || null, centro_texto: centro || null, unidad_id, haberes, aporte_patronal: aporte, costo_empresa: haberes + aporte, abierta: x.closed === false }
       })
+      // Diagnóstico (sin montos): estructura de la persona con más liquidaciones en el mes, para verificar cómo identifica BUK la ficha de cada liquidación.
+      try {
+        const cont = new Map<string, number>(); liqs.forEach(x => cont.set(String(x.rut || ''), (cont.get(String(x.rut || '')) || 0) + 1))
+        const rutMulti = [...cont.entries()].sort((a, c) => c[1] - a[1])[0]?.[0] || ''
+        const lq = liqs.filter(x => String(x.rut || '') === rutMulti)
+        const e = emps.find(e => String(e.rut || '') === rutMulti)
+        const claves = (o: any) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, (/job|cost|cent|^id$|_id$|date|period|closed|type/i.test(k) && (typeof v !== 'object' || v === null)) ? v : (Array.isArray(v) ? `lista(${v.length})` : typeof v)]))
+        await supabaseAdmin.from('fin_diag').insert({ tipo: 'buk_fichas', detalle: { mes, asignadasPor: cuenta, liquidaciones: lq.map(claves), empleadoClaves: Object.keys(e || {}), jobs: (e?.jobs || []).map((j: any) => claves(j)), current_job: claves(e?.current_job) } })
+      } catch {}
       const omitidas = filas.filter(f => !f.unidad_id).length
       const filasOk = filas.filter(f => f.unidad_id)
       const { error: eDel } = await supabaseAdmin.from('fin_remuneraciones').delete().eq('periodo', mes)

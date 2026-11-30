@@ -1084,8 +1084,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
 
       {(() => {
         const costoFinal = realTot + Math.max(0, pptoTot - realTot)   // lo ya gastado + lo que falta del presupuesto (si hay sobregasto, es lo gastado)
-        const fila = (n: string, a: number | null, b: number, pct: boolean) => {
-          const dif = a == null ? null : a - b
+        const fila = (n: string, a: number | null, b: number, pct: boolean, realMenosPpto = false) => {
+          const dif = a == null ? null : realMenosPpto ? b - a : a - b
           return <tr key={n}><td style={td}>{n}</td><td style={der}>{a == null ? '—' : pct ? a.toFixed(1) + '%' : $(a)}</td><td style={der}>{pct ? b.toFixed(1) + '%' : $(b)}</td><td style={{ ...der, color: dif == null ? undefined : dif < 0 ? '#b42318' : '#067647' }}>{dif == null ? '' : pct ? (dif >= 0 ? '+' : '') + dif.toFixed(1) + ' pts' : (dif >= 0 ? '+' : '') + $(dif)}</td></tr>
         }
         const mp = contrato - pptoTot, mr = ventas - realTot
@@ -1093,7 +1093,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           <h3 style={{ fontSize: 14, margin: '0 0 6px' }}>Márgenes: presupuestado vs real{mes ? ` (${mes})` : ''}</h3>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th} /><th style={{ ...th, textAlign: 'right' }}>Presupuestado</th><th style={{ ...th, textAlign: 'right' }}>Real a la fecha</th><th style={{ ...th, textAlign: 'right' }}>Diferencia</th></tr></thead>
             <tbody>
-              {fila('Ingresos (contrato vs facturado)', mes ? null : contrato, ventas, false)}
+              {fila('Ingresos (contrato vs facturado)', mes ? null : contrato, ventas, false, true)}
               {fila('Costos', pptoTot, realTot, false)}
               {fila('Margen $', mes ? null : mp, mr, false)}
               {fila('Margen %', mes || contrato <= 0 ? null : mp / contrato * 100, ventas > 0 ? mr / ventas * 100 : 0, true)}

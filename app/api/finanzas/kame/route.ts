@@ -289,9 +289,15 @@ export async function POST(req: NextRequest) {
       const desde = String(b.desde || ''), hasta = String(b.hasta || ''), page = Math.max(1, Number(b.page) || 1)
       if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return NextResponse.json({ error: 'Fechas inválidas.' }, { status: 400 })
       const t = await obtenerToken()
-      const r = await fetch(`${BASE}/api/Contabilidad/getLibroDiario?${new URLSearchParams({ fechaDesde: desde, fechaHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
-      const j: any = await r.json().catch(() => null)
-      if (!r.ok || !j || j.Estado === 'Error') return NextResponse.json({ error: 'Kame respondió con error: ' + JSON.stringify(j).slice(0, 300) }, { status: 502 })
+      // Kame a veces responde "Connection Timeout Expired" (falla momentánea de su lado): se reintenta hasta 3 veces.
+      let r: Response | null = null, j: any = null
+      for (let intento = 1; intento <= 3; intento++) {
+        r = await fetch(`${BASE}/api/Contabilidad/getLibroDiario?${new URLSearchParams({ fechaDesde: desde, fechaHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+        j = await r.json().catch(() => null)
+        if (r.ok && j && j.Estado !== 'Error') break
+        if (intento < 3) await new Promise(res => setTimeout(res, 4000))
+      }
+      if (!r || !r.ok || !j || j.Estado === 'Error') return NextResponse.json({ error: 'Kame respondió con error: ' + JSON.stringify(j).slice(0, 300) }, { status: 502 })
       const items: any[] = j.items || []
       if (page === 1) {
         const { error } = await supabaseAdmin.from('fin_asientos').delete().gte('fecha', desde).lte('fecha', hasta)

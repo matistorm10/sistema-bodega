@@ -19,7 +19,8 @@ export async function GET(req: NextRequest) {
   const origen = `https://${req.headers.get('host')}`
   const llamar = async (cuerpo: Record<string, unknown>) => {
     const r = await fetch(`${origen}/api/finanzas/kame`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-key': claveCron() }, body: JSON.stringify(cuerpo) })
-    const j: any = await r.json().catch(() => ({})); if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`); return j
+    const txt = await r.text(); let j: any = {}; try { j = JSON.parse(txt) } catch { /* respuesta no JSON */ }
+    if (!r.ok || j.error) throw new Error(`HTTP ${r.status}: ` + (typeof j.error === 'string' ? j.error : JSON.stringify(j.error ?? txt).slice(0, 250))); return j
   }
   const libro = async (mes: string) => {
     const { desde, hasta } = rango(mes); let guardadas = 0

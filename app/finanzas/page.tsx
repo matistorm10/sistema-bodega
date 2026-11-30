@@ -310,6 +310,8 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
 
   const pres = useMemo(() => { const m: Record<string, number> = {}; items.forEach(i => { const k = i.partida_id + '|' + i.mes; m[k] = (m[k] || 0) + Number(i.delta) }); return m }, [items])
   const grupos = useMemo(() => agruparPorCuenta(partidas), [partidas])
+  const partidasClave = useMemo(() => partidas.filter(p => p.controlada !== false), [partidas])
+  const gruposClave = useMemo(() => agruparPorCuenta(partidasClave), [partidasClave])
   const contrato = contratos.reduce((a, c) => a + Number(c.monto), 0)
   const totPres = items.reduce((a, i) => a + Number(i.delta), 0)
   const sinMes = items.filter(i => !meses.includes(i.mes)).reduce((a, i) => a + Number(i.delta), 0)
@@ -321,6 +323,13 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
     if (error) setMsg('No se pudo agregar: ' + error.message); else { setElegidas({}); setMsg(`${cs.length} subpartida(s) agregadas.`); cargar() }
   }
   const nElegidas = Object.values(elegidas).filter(Boolean).length
+  const alternarClave = async (p: any) => {
+    const conPpto = items.some(i => i.partida_id === p.id && Number(i.delta) !== 0)
+    if (p.controlada !== false && conPpto) { setMsg(`No: «${p.nombre}» ya tiene presupuesto. Si de verdad no la quieres vigilar, primero deja sus montos en 0 en la grilla (edita la versión).`); return }
+    const { error } = await supabase.from('fin_partidas').update({ controlada: p.controlada === false }).eq('id', p.id)
+    if (error) { setMsg('No se pudo cambiar: ' + error.message); return }
+    setMsg(p.controlada === false ? `«${p.nombre}» ahora es clave: ponle presupuesto en la grilla y se vigilará en Resultado.` : `«${p.nombre}» queda como solo costo: se suma al gasto pero sin barra contra presupuesto.`); cargar()
+  }
   const quitarPartida = async (p: any) => {
     const { count } = await supabase.from('fin_asignaciones').select('id', { count: 'exact', head: true }).eq('partida_id', p.id)
     if (!confirm(`¿Quitar «${p.nombre}» de este proyecto? Se borra su presupuesto${count ? ` y ${count} asignaciones de costos (esos costos vuelven a «por asignar»)` : ''}.`)) return
@@ -382,7 +391,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
           </div>
         </details>
 
-        {partidas.length > 0 && meses.length > 0 && <>
+        {partidasClave.length > 0 && meses.length > 0 && <>
           <div style={{ ...card, border: editId ? '2px solid #f79009' : undefined }} id="grilla-ppto">
             <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>{editId ? `Editando la versión #${versiones.find(v => v.id === editId)?.numero ?? ''}` : 'Ingresar presupuesto por mes'}</h2>
             <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>{editId ? 'Corrige los montos y guarda: esta versión se reemplaza (no se crea otra). ' : ''}Esta grilla es solo de <b>costos</b>: escribe el costo neto de cada subpartida en cada mes; la cuenta suma sola. Guarda primero el <b>presupuesto base</b>. Si hay un adicional, guarda una versión <b>adicional</b> con su costo por subpartida y mes.</p>
@@ -392,7 +401,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
               {vTipo === 'adicional' && <select value={vContratoId} onChange={e => { setVContratoId(e.target.value); const c = contratos.find(x => x.id === e.target.value); if (c && !vDesc) setVDesc(c.descripcion) }} style={{ ...inp, maxWidth: 320 }}><option value="">Vincular a un adicional ya registrado (opcional)…</option>{contratos.filter(c => c.tipo === 'adicional' && (!c.version_id || c.version_id === editId)).map(c => <option key={c.id} value={c.id}>{c.descripcion || 'Adicional'} · ${$(Number(c.monto))}</option>)}</select>}
             </div>
             <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse' }}><thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
-              <tbody>{grupos.flatMap(([c, ps]) => [
+              <tbody>{gruposClave.flatMap(([c, ps]) => [
                 <tr key={c}><td style={cabCuenta}>{c} · {nomCuenta(cuentas, c)}</td>{meses.map(m => <td key={m} style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{(() => { const v = ps.reduce((a, p) => a + (Number(draft[p.id + '|' + m]) || 0), 0); return v ? $(v) : '' })()}</td>)}<td style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{$(ps.reduce((a, p) => a + meses.reduce((b, m) => b + (Number(draft[p.id + '|' + m]) || 0), 0), 0))}</td></tr>,
                 ...ps.map(p => <tr key={p.id}><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}>{p.nombre}</td>{meses.map(m => <td key={m} style={{ ...td, padding: 3 }}>
                   <MontoInput value={draft[p.id + '|' + m] ?? ''} onChange={v => setDraft(d => ({ ...d, [p.id + '|' + m]: v }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
@@ -409,7 +418,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
             <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>El avance contra el costo real está en <b>Resultado por proyecto</b>.</p>
             <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse', width: '100%' }}>
               <thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
-              <tbody>{grupos.flatMap(([c, ps]) => {
+              <tbody>{gruposClave.flatMap(([c, ps]) => {
                 const tp = (p: any) => meses.reduce((a, m) => a + (pres[p.id + '|' + m] || 0), 0)
                 return [
                   <tr key={c}><td style={cabCuenta}>{c} · {nomCuenta(cuentas, c)}</td>{meses.map(m => <td key={m} style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{(() => { const v = ps.reduce((a, p) => a + (pres[p.id + '|' + m] || 0), 0); return v ? $(v) : '·' })()}</td>)}<td style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{$(ps.reduce((a, p) => a + tp(p), 0))}</td></tr>,
@@ -421,7 +430,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
             {Math.abs(sinMes) > 0 && <p style={{ fontSize: 12, color: '#92400e', margin: '8px 0 0' }}>Hay ${$(sinMes)} presupuestados en meses fuera del período (o sin mes) que no aparecen en las columnas.</p>}
           </div>
         </>}
-        {!(partidas.length > 0 && meses.length > 0) && <div style={card}><p style={{ fontSize: 13, margin: 0 }}>Para ingresar presupuesto falta {meses.length === 0 ? 'definir el <b>período</b>' : ''}{meses.length === 0 && partidas.length === 0 ? ' y ' : ''}{partidas.length === 0 ? 'agregar las <b>subpartidas</b> del proyecto' : ''}: están en las secciones desplegables de esta pantalla.</p></div>}
+        {!(partidasClave.length > 0 && meses.length > 0) && <div style={card}><p style={{ fontSize: 13, margin: 0 }}>Para ingresar presupuesto falta {meses.length === 0 ? 'definir el <b>período</b>' : ''}{meses.length === 0 && partidasClave.length === 0 ? ' y ' : ''}{partidasClave.length === 0 ? 'agregar las <b>subpartidas</b> del proyecto' : ''}: están en las secciones desplegables de esta pantalla.</p></div>}
 
         {versiones.length > 0 && <div style={card}>
           <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Historial de versiones</h2>
@@ -433,12 +442,13 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
         </div>}
 
         <details style={card} open={abSub || partidas.length === 0} onToggle={e => setAbSub((e.target as HTMLDetailsElement).open)}>
-          <summary style={{ fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Subpartidas de este proyecto ({partidas.length})</summary>
+          <summary style={{ fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Subpartidas de este proyecto ({partidas.length}) · {partidasClave.length} clave</summary>
           <div style={{ marginTop: 8 }}>
+            <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}><b>★ Clave</b> = lleva presupuesto y se vigila con barra en Resultado (ej. fierro, hormigón). <b>☆ Solo costo</b> = no estaba contemplada o pesa poco (ej. soldadura): suma al gasto pero no tiene barra ni se pinta de rojo. Pincha la estrella para cambiarla.</p>
             {grupos.length === 0 && <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Aún no hay subpartidas. Agrega las que necesitas desde el catálogo (si falta alguna, créala en la pestaña Unidades).</p>}
             {grupos.map(([c, ps]) => <div key={c} style={{ marginBottom: 8 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: '#344054' }}>{c} · {nomCuenta(cuentas, c)}</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>{ps.map(p => <span key={p.id} style={{ background: '#eef4ff', borderRadius: 99, padding: '4px 10px', fontSize: 13 }}>{p.nombre} <button onClick={() => quitarPartida(p)} title="Quitar" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#667085' }}>✕</button></span>)}</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>{ps.map(p => <span key={p.id} style={{ background: p.controlada === false ? '#f2f4f7' : '#eef4ff', color: p.controlada === false ? '#667085' : undefined, borderRadius: 99, padding: '4px 10px', fontSize: 13 }}><button onClick={() => alternarClave(p)} title={p.controlada === false ? 'Solo costo (sin presupuesto). Pincha para marcarla como clave y vigilarla.' : 'Clave: se vigila contra presupuesto en Resultado. Pincha para dejarla como solo costo.'} style={{ border: 'none', background: 'none', cursor: 'pointer', padding: '0 4px 0 0', fontSize: 14, color: p.controlada === false ? '#98a2b3' : '#f79009' }}>{p.controlada === false ? '☆' : '★'}</button>{p.nombre} <button onClick={() => quitarPartida(p)} title="Quitar" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#667085' }}>✕</button></span>)}</div>
             </div>)}
             <div style={{ marginTop: 10, borderTop: '1px solid #eaecf0', paddingTop: 8 }}>
               <div style={{ fontSize: 12, fontWeight: 600, color: '#344054', marginBottom: 4 }}>Agregar subpartidas del catálogo (marca las que necesites)</div>
@@ -812,11 +822,15 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     const real = lineas.reduce((t, a) => t + monto$(a), 0)
     const ppto = ps.reduce((t, p) => t + pptoDe(p), 0)
     const pend = lineas.filter(a => Math.abs(pendiente(a)) > 0.5)
-    return { c, ps, lineas, real, ppto, pend, pendTotal: pend.reduce((t, a) => t + pendiente(a), 0) }
+    const realClave = ps.filter(p => p.controlada !== false).reduce((t, p) => t + realDe(p), 0); const realOtras = ps.filter(p => p.controlada === false).reduce((t, p) => t + realDe(p), 0)
+    return { c, ps, lineas, real, ppto, realClave, realOtras, pend, pendTotal: pend.reduce((t, a) => t + pendiente(a), 0) }
   }).filter(g => g.real || g.ppto || g.ps.length)
   const remReal = hayRem ? remU.filter(r => !mes || r.periodo === mes).reduce((t, r) => t + Number(r.costo_empresa), 0) : 0
   const remPpto = partRem ? pptoDe(partRem) : 0
   const pptoTot = grupos.reduce((t, g) => t + g.ppto, 0) + remPpto
+  const remClave = !!partRem && partRem.controlada !== false
+  const realClaveTot = grupos.reduce((t, g) => t + g.realClave, 0) + (remClave ? remReal : 0)
+  const otrosTot = grupos.reduce((t, g) => t + g.realOtras, 0) + (partRem && !remClave ? remReal : 0)
   const realTot = grupos.reduce((t, g) => t + g.real, 0) + remReal
   const pendTot = grupos.reduce((t, g) => t + g.pendTotal, 0)
   const ventas = asiU.filter(a => a.cuenta.startsWith('3.') && inMes(a.fecha)).reduce((t, a) => t + Number(a.haber) - Number(a.debe), 0)
@@ -871,10 +885,10 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const quitar = async (x: any) => { setOcupado(true); await supabase.from('fin_asignaciones').delete().eq('id', x.id); setMsg('Asignación quitada: el costo vuelve a «por asignar».'); await cargar(); setOcupado(false) }
 
   // ---- piezas de dibujo ----
-  const Fila = ({ nivel, k, nombre, real, ppto, extra, fuerte }: { nivel: number, k?: string, nombre: React.ReactNode, real: number, ppto: number | null, extra?: React.ReactNode, fuerte?: boolean }) => (
+  const Fila = ({ nivel, k, nombre, real, ppto, extra, fuerte, barReal }: { nivel: number, k?: string, nombre: React.ReactNode, real: number, ppto: number | null, extra?: React.ReactNode, fuerte?: boolean, barReal?: number }) => (
     <div onClick={k ? () => toggle(k) : undefined} style={{ display: 'grid', gridTemplateColumns: COLS, gap: 8, alignItems: 'center', padding: '6px 8px', paddingLeft: 8 + nivel * 22, borderBottom: '1px solid #f2f4f7', cursor: k ? 'pointer' : 'default', background: fuerte ? '#f2f4f7' : undefined, fontWeight: fuerte ? 600 : 400, fontSize: 13 }}>
       <div>{k && <span style={{ color: '#98a2b3' }}>{abiertos[k] ? '▾' : '▸'} </span>}{nombre}{extra}</div>
-      {ppto == null ? <div /> : <Barra real={real} ppto={ppto} />}
+      {ppto == null ? <div /> : <Barra real={barReal ?? real} ppto={ppto} />}
       <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(real)}</div>
       <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#667085' }}>{ppto == null ? '' : $(ppto)}</div>
     </div>
@@ -955,12 +969,12 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
       <div style={{ display: 'grid', gridTemplateColumns: COLS, gap: 8, padding: '4px 8px', fontSize: 11, color: '#667085', fontWeight: 600, borderBottom: '1px solid #eaecf0' }}><div>Cuenta / subpartida</div><div>Avance</div><div style={{ textAlign: 'right' }}>Real</div><div style={{ textAlign: 'right' }}>Presupuesto</div></div>
       <div style={{ opacity: ocupado ? 0.6 : 1 }}>
         {grupos.map(g => <div key={g.c}>
-          <Fila nivel={0} k={'c:' + g.c} fuerte nombre={<>{g.c} · {nomCuenta(cuentas, g.c)}</>} extra={g.pend.length > 0 ? <span style={{ color: '#92400e', fontWeight: 400, fontSize: 12 }}> · {g.pend.length} por asignar</span> : undefined} real={g.real} ppto={g.ppto} />
+          <Fila nivel={0} k={'c:' + g.c} fuerte nombre={<>{g.c} · {nomCuenta(cuentas, g.c)}</>} extra={<>{g.realOtras > 0.5 && <span style={{ color: '#667085', fontWeight: 400, fontSize: 12 }}> · incluye ${$(g.realOtras)} solo costo</span>}{g.pend.length > 0 && <span style={{ color: '#92400e', fontWeight: 400, fontSize: 12 }}> · {g.pend.length} por asignar</span>}</>} real={g.real} ppto={g.ppto} barReal={g.realClave} />
           {abiertos['c:' + g.c] && <>
-            {g.ps.map(p => {
-              const dp = asigDe(p); const pk = 'p:' + p.id
+            {[...g.ps].sort((a, b) => Number(a.controlada === false) - Number(b.controlada === false)).map(p => {
+              const dp = asigDe(p); const pk = 'p:' + p.id; const clave = p.controlada !== false
               return <div key={p.id}>
-                <Fila nivel={1} k={pk} nombre={p.nombre} real={realDe(p)} ppto={pptoDe(p)} extra={<span style={{ color: '#98a2b3' }}> · {dp.length} mov.</span>} />
+                <Fila nivel={1} k={pk} nombre={clave ? p.nombre : <span style={{ color: '#667085' }}>{p.nombre} <span style={{ fontSize: 11, background: '#f2f4f7', borderRadius: 99, padding: '1px 7px' }}>solo costo</span></span>} real={realDe(p)} ppto={clave ? pptoDe(p) : null} extra={<span style={{ color: '#98a2b3' }}> · {dp.length} mov.</span>} />
                 {abiertos[pk] && grupoProv(dp.map(x => ({ x, a: asiMap.get(Number(x.kame_id)) }))).map(([k, pv]) => {
                   const vk = pk + '|' + k
                   return <div key={vk}>
@@ -1008,14 +1022,15 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           </>}
         </div>)}
         {hayRem && <div>
-          <Fila nivel={0} k="c:rem" fuerte nombre={<>{CUENTA_REM} · {nomCuenta(cuentas, CUENTA_REM)}</>} real={remReal} ppto={remPpto} />
+          <Fila nivel={0} k="c:rem" fuerte nombre={<>{CUENTA_REM} · {nomCuenta(cuentas, CUENTA_REM)}</>} real={remReal} ppto={remPpto} barReal={remClave ? remReal : 0} />
           {abiertos['c:rem'] && (() => {
             const m: Record<string, { n: string, cargo: string, v: number }> = {}
             remU.filter(r => !mes || r.periodo === mes).forEach(r => { m[r.rut] = m[r.rut] || { n: r.nombre, cargo: r.cargo, v: 0 }; m[r.rut].v += Number(r.costo_empresa) })
             return Object.values(m).sort((a, b) => b.v - a.v).map((x, i) => <div key={i} style={{ display: 'flex', gap: 8, padding: '4px 8px', paddingLeft: 8 + 2 * 22, fontSize: 12, color: '#475467', borderBottom: '1px solid #f9fafb' }}><span style={{ flex: 1 }}>{x.n} · {x.cargo}</span><span>{$(x.v)}</span></div>)
           })()}
         </div>}
-        <Fila nivel={0} fuerte nombre="TOTAL COSTOS: real vs proyectado" real={realTot} ppto={pptoTot} />
+        {otrosTot > 0.5 && <div style={{ padding: '4px 8px', fontSize: 12, color: '#667085' }}>De lo real, <b>${$(otrosTot)}</b> son subpartidas «solo costo» (fuera de presupuesto): suman al total pero no cuentan en la barra.</div>}
+        <Fila nivel={0} fuerte nombre="TOTAL COSTOS: real vs proyectado" real={realTot} ppto={pptoTot} barReal={realClaveTot} />
       </div>
 
       {(() => {

@@ -773,15 +773,18 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   }, [docVer])
   const [reglas, setReglas] = useState<Record<string, string>>({}); const [recordar, setRecordar] = useState<Record<string, boolean>>({})
   const [hist, setHist] = useState<Record<string, { catalogo_id: string, veces: number }[]>>({})
+  const [catAll, setCatAll] = useState<any[]>([])
 
   const cargar = useCallback(async () => {
-    const [p, v, k, r, h] = await Promise.all([
+    const [p, v, k, r, h, cg] = await Promise.all([
       supabase.from('fin_partidas').select('*, catalogo:fin_catalogo_partidas(nombre,cuenta,fuente)').eq('unidad_id', unidad.id).order('orden'),
       supabase.from('fin_versiones').select('id').eq('unidad_id', unidad.id),
       cargarCuentas(),
       supabase.from('fin_reglas_proveedor').select('clave,catalogo_id'),
       supabase.from('fin_historial_proveedor').select('clave,catalogo_id,veces').limit(20000),
+      supabase.from('fin_catalogo_partidas').select('id,nombre,cuenta,fuente'),
     ])
+    setCatAll(cg.data || [])
     const hh: Record<string, { catalogo_id: string, veces: number }[]> = {}; (h.data || []).forEach((x: any) => { (hh[x.clave] = hh[x.clave] || []).push({ catalogo_id: x.catalogo_id, veces: x.veces }) }); Object.values(hh).forEach(l => l.sort((a, b) => b.veces - a.veces)); setHist(hh)
     setReglas(Object.fromEntries((r.data || []).map((x: any) => [x.clave, x.catalogo_id])))
     const ps = p.data || []; setPartidas(ps); setCuentas(k.nombres); setMapaGrupo(k.mapa)
@@ -870,11 +873,33 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   }
   // Sugerencia por historial: la subpartida a la que más veces se ha mandado este proveedor (en cualquier proyecto), si este proyecto la tiene en la cuenta.
   const sugerida = (clave: string, ps: any[]) => { for (const h of hist[clave] || []) { const p = ps.find(q => q.catalogo_id === h.catalogo_id); if (p) return { p, veces: h.veces } } return null }
-  const aplicarReglasTodas = async () => {
+  // Movimientos pendientes con regla de proveedor cuya subpartida el proyecto aún no tiene (en esa cuenta): se pueden agregar y aplicar de una vez.
+  const faltantes = () => {
+    const porCat = new Map<string, { cat: any, lineas: any[] }>()
+    grupos.forEach(g => g.pend.forEach(a => {
+      if (partidaRegla(claveProv(a), g.ps)) return
+      const cid = reglas[claveProv(a)]; const cat = cid && catAll.find(x => x.id === cid)
+      if (!cat || cat.fuente === 'remuneraciones' || cat.cuenta !== g.c) return
+      const o = porCat.get(cid) || { cat, lineas: [] as any[] }; o.lineas.push(a); porCat.set(cid, o)
+    }))
+    return [...porCat.values()]
+  }
+  const aplicarReglasTodas = async (agregar: boolean) => {
     const rows: { kame_id: number, partida_id: string, monto: number }[] = []
     grupos.forEach(g => g.pend.forEach(a => { const p = partidaRegla(claveProv(a), g.ps); if (p) { const ex = (porKame.get(Number(a.kame_id)) || []).find(x => x.partida_id === p.id); rows.push({ kame_id: Number(a.kame_id), partida_id: p.id, monto: (ex ? Number(ex.monto) : 0) + pendiente(a) }) } }))
-    if (!rows.length) { setMsg('Ningún proveedor pendiente tiene regla con una subpartida de este proyecto.'); return }
-    setOcupado(true); await guardar(rows); setMsg(`${rows.length} movimiento(s) asignados por regla de proveedor en todas las cuentas.`); await cargar(); setOcupado(false)
+    setOcupado(true)
+    let nuevas = 0
+    if (agregar) {
+      const f = faltantes()
+      if (f.length) {
+        const { data, error } = await supabase.from('fin_partidas').insert(f.map((x, i) => ({ unidad_id: unidad.id, nombre: x.cat.nombre, catalogo_id: x.cat.id, fuente: 'manual', orden: partidas.length + i }))).select('id,catalogo_id')
+        if (error || !data) { setMsg('No se pudieron agregar las subpartidas: ' + (error?.message || '')); setOcupado(false); return }
+        nuevas = data.length
+        data.forEach((np: any) => (f.find(x => x.cat.id === np.catalogo_id)?.lineas || []).forEach(a => rows.push({ kame_id: Number(a.kame_id), partida_id: np.id, monto: pendiente(a) })))
+      }
+    }
+    if (!rows.length) { setMsg('Ningún proveedor pendiente tiene regla con una subpartida de este proyecto.'); setOcupado(false); return }
+    await guardar(rows); setMsg(`${rows.length} movimiento(s) asignados por regla de proveedor${nuevas ? ` (se agregaron ${nuevas} subpartida(s) al proyecto, sin presupuesto: quedan como «solo costo»)` : ''}.`); await cargar(); setOcupado(false)
   }
   const reasignar = async (x: any, nuevo: string) => {
     if (!nuevo || nuevo === x.partida_id) return
@@ -965,8 +990,12 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           </div></div>}
 
       <h3 style={{ fontSize: 14, margin: '4px 0 6px' }}>Costos: presupuesto vs real</h3>
-      {(() => { const n = grupos.reduce((t, g) => t + g.pend.filter(a => partidaRegla(claveProv(a), g.ps)).length, 0)
-        return n > 0 ? <div style={{ margin: '0 0 8px', fontSize: 12, color: '#475467' }}>{n} movimiento(s) pendientes ya tienen regla de proveedor. <button disabled={ocupado} onClick={aplicarReglasTodas} style={{ ...btn(true, ocupado), padding: '3px 10px', fontSize: 12, marginLeft: 6 }}>Aplicar reglas en todas las cuentas ({n})</button></div> : null })()}
+      {(() => { const n = grupos.reduce((t, g) => t + g.pend.filter(a => partidaRegla(claveProv(a), g.ps)).length, 0); const f = faltantes(); const m = f.reduce((t, x) => t + x.lineas.length, 0)
+        if (!n && !m) return null
+        return <div style={{ margin: '0 0 8px', fontSize: 12, color: '#475467', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {n > 0 && <span>{n} movimiento(s) pendientes ya tienen regla de proveedor. <button disabled={ocupado} onClick={() => aplicarReglasTodas(false)} style={{ ...btn(true, ocupado), padding: '3px 10px', fontSize: 12, marginLeft: 6 }}>Aplicar reglas en todas las cuentas ({n})</button></span>}
+          {m > 0 && <span>{m} movimiento(s) más tienen regla, pero este proyecto no tiene la subpartida ({f.map(x => x.cat.nombre).join(', ')}). <button disabled={ocupado} onClick={() => aplicarReglasTodas(true)} style={{ ...btn(n === 0, ocupado), padding: '3px 10px', fontSize: 12, marginLeft: 6 }}>Agregar {f.length} subpartida(s) y aplicar todo ({n + m})</button></span>}
+        </div> })()}
       {msg && <p style={{ fontSize: 12, margin: '0 0 8px', color: /^(No|El|Elige)/.test(msg) ? '#b42318' : '#067647' }}>{msg}</p>}
       {partidas.length === 0 && <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Este proyecto aún no tiene subpartidas ni presupuesto: defínelos en la pestaña Presupuesto. Mientras tanto ves el costo por cuenta contable.</p>}
 

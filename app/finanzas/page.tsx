@@ -467,12 +467,21 @@ const hoyISO = () => { const d = new Date(); return `${d.getFullYear()}-${String
 const fechaCL = (f?: string | null) => f ? new Date(String(f).slice(0, 10) + 'T12:00').toLocaleDateString('es-CL') : '—'
 
 // Agrupa las líneas de venta de Kame por documento (rut + tipo + folio) y les pone su EDP, si ya calzó
+const claveCxc = (rut: any, tipo: any, folio: any) => `${String(rut || '').replace(/\./g, '').toUpperCase().trim()}|${String(tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()}|${Math.round(Number(folio) || 0)}`
+function estadoCobro(rec: any) {
+  if (!rec) return { txt: 'Sin dato', color: '#98a2b3', bg: '#f2f4f7', saldo: 0, vencida: false }
+  const hoy = new Date().toISOString().slice(0, 10); const saldo = Number(rec.saldo)
+  if (Math.abs(saldo) < 1) return { txt: rec.en_factoring ? 'Cobrada (factoring)' : 'Cobrada', color: '#067647', bg: '#d1fae5', saldo: 0, vencida: false }
+  const vencida = !!rec.vence && rec.vence < hoy
+  return { txt: (vencida ? 'Vencida · ' : 'Por cobrar · ') + '$' + Math.round(saldo).toLocaleString('es-CL'), color: vencida ? '#b42318' : '#92400e', bg: vencida ? '#fee4e2' : '#fef3c7', saldo, vencida }
+}
+
 function docsVenta(ventas: any[], links: any[]) {
   const lk = new Map(links.map(l => [Number(l.kame_id), l]))
   const m = new Map<string, any>()
   ventas.forEach(a => {
     const k = a.doc_folio ? `${a.doc_rut}|${a.doc_tipo}|${a.doc_folio}` : `k${a.kame_id}`
-    const o = m.get(k) || { key: k, fecha: String(a.fecha).slice(0, 10), tipo: a.doc_tipo, folio: a.doc_folio, nombre: a.doc_nombre, glosa: String(a.comentario_det || a.comentario || ''), texto: `${a.comentario_det || ''} ${a.comentario || ''}`, monto: 0, ids: [] as number[] }
+    const o = m.get(k) || { key: k, fecha: String(a.fecha).slice(0, 10), tipo: a.doc_tipo, folio: a.doc_folio, rut: a.doc_rut, nombre: a.doc_nombre, glosa: String(a.comentario_det || a.comentario || ''), texto: `${a.comentario_det || ''} ${a.comentario || ''}`, monto: 0, ids: [] as number[] }
     o.monto += Number(a.haber) - Number(a.debe); o.ids.push(Number(a.kame_id)); m.set(k, o)
   })
   return [...m.values()].map(o => { const l = lk.get(o.ids[0]); return { ...o, edp_id: (l?.edp_id as string) || null, forzado: !!l && !l.edp_id } }).sort((a, b) => a.fecha.localeCompare(b.fecha))
@@ -480,14 +489,15 @@ function docsVenta(ventas: any[], links: any[]) {
 
 // Datos de ingresos de un proyecto. Calza solo las facturas cuya glosa trae el número de EDP.
 function useIngresos(uid: string) {
-  const vacio = { contratos: [] as any[], edps: [] as any[], links: [] as any[], ventas: [] as any[] }
+  const vacio = { contratos: [] as any[], edps: [] as any[], links: [] as any[], ventas: [] as any[], cxc: [] as any[] }
   const [d, setD] = useState(vacio); const [auto, setAuto] = useState(0)
   const cargar = useCallback(async () => {
     if (!uid) { setD(vacio); return }
-    const [c, e, v] = await Promise.all([
+    const [c, e, v, cx] = await Promise.all([
       supabase.from('fin_contratos').select('*').eq('unidad_id', uid).order('creado_en'),
       supabase.from('fin_edp').select('*').eq('unidad_id', uid).order('creado_en'),
       supabase.from('fin_asientos').select('kame_id,fecha,cuenta,debe,haber,doc_tipo,doc_folio,doc_rut,doc_nombre,comentario,comentario_det').eq('unidad_id', uid).like('cuenta', '3.%').order('fecha').limit(5000),
+      supabase.from('fin_cxc').select('*').limit(5000),
     ])
     const ventas = v.data || []; let links: any[] = []
     const ids = ventas.map(x => Number(x.kame_id))
@@ -497,10 +507,14 @@ function useIngresos(uid: string) {
     const nuevos: any[] = []
     docsVenta(ventas, links).filter(x => !x.edp_id && !x.forzado).forEach(x => { const c = porNum.get(numEdp(x.texto)); if (c && c.length === 1) x.ids.forEach((k: number) => nuevos.push({ kame_id: k, edp_id: c[0].id, manual: false })) })
     if (nuevos.length) { const { error } = await supabase.from('fin_edp_asientos').upsert(nuevos, { onConflict: 'kame_id' }); if (!error) { links = links.concat(nuevos); setAuto(nuevos.length) } }
-    setD({ contratos: c.data || [], edps, links, ventas })
+    setD({ contratos: c.data || [], edps, links, ventas, cxc: cx.data || [] })
   }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { cargar() }, [cargar])
   const docs = useMemo(() => docsVenta(d.ventas, d.links), [d.ventas, d.links])
+  const cxcMap = useMemo(() => new Map<string, any>(d.cxc.map((x: any) => [`${x.rut}|${x.documento}|${x.folio}`, x])), [d.cxc])
+  const cobroDoc = (x: any) => estadoCobro(cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null)
+  const cobroEdp = (edpId: string) => { const l = docs.filter(x => x.edp_id === edpId); if (!l.length) return null; const e = l.map(cobroDoc); const saldo = e.reduce((t, c) => t + c.saldo, 0); const sin = e.filter(c => c.txt === 'Sin dato').length
+    return sin === l.length ? { ...estadoCobro(null), parcial: false } : saldo > 0.5 ? { ...estadoCobro({ saldo, vence: e.some(c => c.vencida) ? '2000-01-01' : '2999-12-31' }), parcial: sin > 0 } : { ...estadoCobro({ saldo: 0 }), parcial: sin > 0 } }
   const facturadoDe = (edpId: string) => docs.filter(x => x.edp_id === edpId).reduce((t, x) => t + x.monto, 0)
   const contratado = d.contratos.reduce((t, c) => t + Number(c.monto), 0)
   const edpTot = d.edps.reduce((t, x) => t + Number(x.monto), 0)
@@ -508,7 +522,8 @@ function useIngresos(uid: string) {
   const sinEdp = docs.filter(x => !x.edp_id)
   const porAprobar = d.edps.filter(x => x.estado === 'presentado').reduce((t, x) => t + Math.max(0, Number(x.monto) - facturadoDe(x.id)), 0)
   const porFacturar = d.edps.filter(x => x.estado === 'aprobado').reduce((t, x) => t + Math.max(0, Number(x.monto) - facturadoDe(x.id)), 0)
-  return { ...d, docs, cargar, auto, facturadoDe, contratado, edpTot, facturadoTot, sinEdp, porAprobar, porFacturar, sinPresentar: contratado - edpTot }
+  const porCobrar = docs.filter(x => x.edp_id).map(cobroDoc).reduce((t, c) => t + c.saldo, 0); const vencido = docs.filter(x => x.edp_id).map(cobroDoc).filter(c => c.vencida).reduce((t, c) => t + c.saldo, 0); const conDato = docs.filter(x => x.edp_id && cxcMap.has(claveCxc(x.rut, x.tipo, x.folio))).length
+  return { ...d, docs, cargar, auto, cobroDoc, cobroEdp, porCobrar, vencido, conDato, facturadoDe, contratado, edpTot, facturadoTot, sinEdp, porAprobar, porFacturar, sinPresentar: contratado - edpTot }
 }
 
 function Tarjeta({ t, v, s, color }: { t: string, v: string, s?: string, color?: string }) {
@@ -568,6 +583,7 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
             <Tarjeta t="3. EDP por aprobar" v={'$' + $(I.porAprobar)} s="presentados, esperando al cliente" />
             <Tarjeta t="4. EDP por facturar" v={'$' + $(I.porFacturar)} s="aprobados, sin factura aún" />
             <Tarjeta t="5. Facturado (Kame)" v={'$' + $(I.facturadoTot)} s={I.contratado > 0 ? Math.round(I.facturadoTot / I.contratado * 100) + '% del contrato' : ''} />
+            <Tarjeta t="6. Por cobrar (Kame)" v={'$' + $(I.porCobrar)} s={I.conDato === 0 ? 'sincroniza cuentas por cobrar' : I.vencido > 0 ? `de eso vencido $${$(I.vencido)}` : 'facturas de EDP aún impagas'} color={I.vencido > 0 ? '#b42318' : undefined} />
           </div>
         </div>
 
@@ -594,22 +610,24 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
           <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>2. EDP: lo que le cobramos al cliente</h2>
           <p style={{ fontSize: 12, color: '#667085', margin: '0 0 4px' }}><b>Qué hacer:</b> crea un EDP cada vez que presentas un estado de pago (N°, valor neto, fecha). Cuando el cliente lo apruebe, cambia su estado a <b>Aprobado</b>.</p>
           <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}><b>Facturado:</b> las facturas de venta de Kame se asocian solas al EDP si su glosa dice «EDP N°…». <b>Pincha el monto facturado</b> para ver esas facturas y, si alguna está mal, sacarla del EDP: vuelve a la sección 3 para asignarla a otro.</p>
-          {I.edps.length > 0 && <div style={{ overflowX: 'auto', marginBottom: 8 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>N°</th><th style={th}>Descripción</th><th style={th}>N° OC</th><th style={th}>Presentado</th><th style={{ ...th, textAlign: 'right' }}>Avance acum.</th><th style={{ ...th, textAlign: 'right' }}>Valor neto</th><th style={th}>Estado</th><th style={{ ...th, textAlign: 'right' }}>Facturado</th><th style={{ ...th, textAlign: 'right' }}>Por facturar</th><th style={th} /></tr></thead>
+          {I.edps.length > 0 && <div style={{ overflowX: 'auto', marginBottom: 8 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>N°</th><th style={th}>Descripción</th><th style={th}>N° OC</th><th style={th}>Presentado</th><th style={{ ...th, textAlign: 'right' }}>Avance acum.</th><th style={{ ...th, textAlign: 'right' }}>Valor neto</th><th style={th}>Estado</th><th style={{ ...th, textAlign: 'right' }}>Facturado</th><th style={{ ...th, textAlign: 'right' }}>Por facturar</th><th style={th}>Cobro</th><th style={th} /></tr></thead>
             <tbody>{I.edps.map(x => {
               const fac = I.facturadoDe(x.id); const dif = Number(x.monto) - fac; const e = ep(x); const docsX = I.docs.filter(d => d.edp_id === x.id)
               return [<tr key={x.id}><td style={td}>{docsX.length > 0 && <span onClick={() => setAbiertos(a => ({ ...a, [x.id]: !a[x.id] }))} style={{ cursor: 'pointer', color: '#98a2b3' }}>{abiertos[x.id] ? '▾' : '▸'} </span>}{x.numero}</td><td style={td}>{x.descripcion || '—'}</td><td style={td}>{x.orden_compra || '—'}</td><td style={td}>{fechaCL(x.fecha_presentacion)}</td><td style={der}>{x.avance_pct != null ? Number(x.avance_pct) + '%' : '—'}</td><td style={der}>{$(Number(x.monto))}</td>
                 <td style={td}><select value={x.estado} onChange={ev => cambiarEstado(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, background: e[2], color: e[1] }}><option value="presentado">Presentado</option><option value="aprobado">Aprobado</option></select>{x.fecha_aprobacion && <div style={{ fontSize: 11, color: '#667085' }}>aprob. {fechaCL(x.fecha_aprobacion)}</div>}</td>
                 <td style={der}>{fac ? <span onClick={() => setAbiertos(a => ({ ...a, [x.id]: !a[x.id] }))} title="Ver las facturas de este monto" style={{ cursor: 'pointer', color: AZUL, textDecoration: 'underline' }}>{$(fac)}</span> : '—'}</td><td style={{ ...der, color: Math.abs(dif) < 1 ? '#067647' : undefined }}>{Math.abs(dif) < 1 ? 'Facturado' : $(dif)}</td>
+                <td style={td}>{(() => { const c = I.cobroEdp(x.id); return c ? <span title={c.parcial ? 'Algunas facturas del EDP aún no aparecen en Kame' : undefined} style={{ fontSize: 12, padding: '2px 8px', borderRadius: 99, background: c.bg, color: c.color, whiteSpace: 'nowrap' }}>{c.txt}{c.parcial ? ' *' : ''}</span> : <span style={{ color: '#98a2b3' }}>—</span> })()}</td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}><button onClick={() => { setEEdit(x.id); setFe({ numero: x.numero, descripcion: x.descripcion || '', oc: x.orden_compra || '', contrato_id: x.contrato_id || '', monto: String(Math.round(Number(x.monto))), avance: x.avance_pct != null ? String(x.avance_pct) : '', fecha: x.fecha_presentacion || '' }) }} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Editar</button> <button onClick={() => borrarEdp(x)} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Borrar</button></td></tr>,
-                ...(abiertos[x.id] ? [<tr key={x.id + 'det'}><td style={{ ...td, background: '#f8fafc' }} colSpan={10}>
+                ...(abiertos[x.id] ? [<tr key={x.id + 'det'}><td style={{ ...td, background: '#f8fafc' }} colSpan={11}>
                   <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Facturas de Kame dentro del EDP N°{x.numero} (suman ${$(fac)})</div>
                   {docsX.map(d => <div key={d.key} style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, padding: '4px 0', borderBottom: '1px solid #eaecf0' }}>
                     <span style={{ width: 80 }}>{fechaCL(d.fecha)}</span><span style={{ width: 190 }}>{d.tipo ? `${d.tipo} ${d.folio || ''}` : 'Asiento sin documento'}</span><span style={{ flex: 1, color: '#667085' }}>{d.nombre || ''} · {d.glosa.slice(0, 70)}</span>
                     <span style={{ width: 110, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(d.monto)}</span>
+                    {(() => { const c = I.cobroDoc(d); return <span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 99, background: c.bg, color: c.color, whiteSpace: 'nowrap' }}>{c.txt}</span> })()}
                     <button onClick={() => asignarDoc(d, null)} title="Sacarla de este EDP: vuelve a «Facturas de venta sin EDP»" style={{ ...btn(false), padding: '2px 8px', fontSize: 12 }}>Sacar del EDP</button></div>)}
                 </td></tr>] : [])]
             })}
-              <tr><td style={{ ...td, fontWeight: 600 }} colSpan={5}>Total</td><td style={{ ...der, fontWeight: 600 }}>{$(I.edpTot)}</td><td style={td} /><td style={{ ...der, fontWeight: 600 }}>{$(I.docs.filter(d => d.edp_id).reduce((t, d) => t + d.monto, 0))}</td><td style={{ ...der, fontWeight: 600 }}>{$(I.porFacturar + I.porAprobar)}</td><td style={td} /></tr></tbody></table></div>}
+              <tr><td style={{ ...td, fontWeight: 600 }} colSpan={5}>Total</td><td style={{ ...der, fontWeight: 600 }}>{$(I.edpTot)}</td><td style={td} /><td style={{ ...der, fontWeight: 600 }}>{$(I.docs.filter(d => d.edp_id).reduce((t, d) => t + d.monto, 0))}</td><td style={{ ...der, fontWeight: 600 }}>{$(I.porFacturar + I.porAprobar)}</td><td style={td} /><td style={td} /></tr></tbody></table></div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: eEdit ? '#fff7ed' : undefined, padding: eEdit ? 8 : 0, borderRadius: 8 }}>
             <input value={fe.numero} onChange={e => setFe({ ...fe, numero: e.target.value })} placeholder="N° EDP" style={{ ...inp, width: 80 }} />
             <input value={fe.descripcion} onChange={e => setFe({ ...fe, descripcion: e.target.value })} placeholder="Descripción (ej. Anticipo)" style={{ ...inp, width: 220 }} />
@@ -1147,6 +1165,7 @@ function ConexionKame() {
         <button disabled={ocupado} onClick={() => llamar({ accion: 'resumen_diario' })} style={btn(false, ocupado)}>Resumen Libro Diario (octubre)</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'parametros', ruta })} style={btn(false, ocupado)}>Buscar parámetros de fecha</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_resumen' })} style={btn(false, ocupado)}>Resumen cuentas por cobrar</button>
+        <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_sync' })} style={btn(true, ocupado)}>Sincronizar cuentas por cobrar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'llamar', metodo, ruta, query: parse(query), cuerpo: parse(cuerpo) })} style={btn(true, ocupado)}>2. Consultar</button>
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>

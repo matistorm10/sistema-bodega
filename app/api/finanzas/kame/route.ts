@@ -210,7 +210,7 @@ export async function POST(req: NextRequest) {
     }
     if (b.accion === 'cxc_resumen') {
       // Diagnóstico: resume getCuentaxCobrar por cuenta y tipo de documento (sin datos personales), para ver dónde están las facturas de clientes.
-      const desde = String(b.desde || '2026-01-01'), hasta = String(b.hasta || '2026-12-31')
+      const desde = String(b.desde || '2023-01-01'), hasta = String(b.hasta || '2028-12-31')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return NextResponse.json({ error: 'Fechas inválidas.' }, { status: 400 })
       const t = await obtenerToken()
       const todas: any[] = []; const paginas: string[] = []; let extra: any = null
@@ -237,6 +237,46 @@ export async function POST(req: NextRequest) {
       const clientes = todas.filter(x => /FACTURA/i.test(String(x.Documento)) && !/^1\.01\.01/.test(String(x.Cuenta)))
       const muestra = clientes.slice(0, 3).map(x => ({ Cuenta: x.Cuenta, Documento: x.Documento, Folio: x.FolioDocumento, Fecha: x.Fecha, Venc: x.FechaVencimiento, Total: x.Total, TotalCP: x.TotalCP, Saldo: x.Saldo, camposExtra: Object.keys(x).join(',') }))
       const txt = JSON.stringify({ filasTotales: todas.length, paginasLeidas: paginas.length, cortadoPorTiempo: cortado, otrosCamposDeLaRespuesta: extra, cuentas, muestraFacturas: muestra }, null, 2)
+      return NextResponse.json({ ok: true, status: 200, tipo: 'resumen', largo: txt.length, respuesta: txt })
+    }
+    if (b.accion === 'cxc_sync') {
+      // Trae las cuentas por cobrar de Kame (1.01.05.x: deudores por venta y factoring), agrupa por documento y guarda el estado de cobro.
+      const desde = '2023-01-01', hasta = '2028-12-31'
+      const t = await obtenerToken(); const t0 = Date.now()
+      const items: any[] = []; let page = 1, fin = false, cortado = false
+      while (!fin && page <= 120) {
+        if (Date.now() - t0 > 48_000) { cortado = true; break }
+        const lote = await Promise.all([0, 1, 2, 3, 4].map(async i => {
+          const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page + i), per_page: '100' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+          const j: any = await r.json().catch(() => null)
+          if (!r.ok || !j || j.Estado === 'Error') throw new Error('Kame respondió con error: ' + JSON.stringify(j).slice(0, 300))
+          return (j.items || []) as any[]
+        }))
+        lote.forEach(l => items.push(...l)); if (lote.some(l => l.length < 100)) fin = true; page += 5
+      }
+      if (cortado) return NextResponse.json({ error: 'Kame tardó demasiado; no se guardó nada. Vuelve a intentar.' }, { status: 504 })
+      const norm = (x: any) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()
+      const rutN = (x: any) => String(x || '').replace(/\./g, '').toUpperCase().trim()
+      const ymd = (x: any) => x ? String(x).slice(0, 10) : null
+      const por = new Map<string, any>()
+      items.filter(x => String(x.Cuenta).startsWith('1.01.05')).forEach(x => {
+        const doc = norm(x.Documento); const folio = Math.round(Number(x.FolioDocumento) || 0); const rut = rutN(x.Rut)
+        const k = `${rut}|${doc}|${folio}`
+        const o = por.get(k) || { clave: k, rut, razon: x.RznSocial || null, documento: doc, folio, fecha: null as string | null, vence: null as string | null, total: 0, cobrado: 0, en_factoring: false, ultimo_cobro: null as string | null }
+        o.total += Number(x.Total) || 0; o.cobrado += Number(x.TotalCP) || 0
+        if (String(x.Cuenta).startsWith('1.01.05.03')) o.en_factoring = true
+        const f = ymd(x.Fecha), v = ymd(x.FechaVencimiento)
+        if (f && (!o.fecha || f < o.fecha)) o.fecha = f
+        if (Number(x.Total) > 0 && v && (!o.vence || v > o.vence)) o.vence = v
+        if (Number(x.TotalCP) > 0 && v && (!o.ultimo_cobro || v > o.ultimo_cobro)) o.ultimo_cobro = v
+        por.set(k, o)
+      })
+      const filas = [...por.values()].map(o => ({ ...o, saldo: Math.round((o.total - o.cobrado) * 100) / 100, sincronizado_en: new Date().toISOString() }))
+      const { error: eDel } = await supabaseAdmin.from('fin_cxc').delete().neq('clave', '')
+      if (eDel) return NextResponse.json({ error: 'No se pudo limpiar: ' + eDel.message }, { status: 500 })
+      for (let i = 0; i < filas.length; i += 500) { const { error } = await supabaseAdmin.from('fin_cxc').insert(filas.slice(i, i + 500)); if (error) return NextResponse.json({ error: 'No se pudo guardar: ' + error.message }, { status: 500 }) }
+      const pend = filas.filter(f => Math.abs(f.saldo) > 0.5)
+      const txt = JSON.stringify({ filasLeidas: items.length, paginas: page - 1, documentos: filas.length, conSaldo: pend.length, saldoPorCobrar: Math.round(pend.reduce((t, f) => t + f.saldo, 0)), enFactoring: filas.filter(f => f.en_factoring).length }, null, 2)
       return NextResponse.json({ ok: true, status: 200, tipo: 'resumen', largo: txt.length, respuesta: txt })
     }
     if (b.accion === 'sync_pagina') {

@@ -1024,10 +1024,10 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
 }
 
 // ───────────────────────── Conexión Kame ─────────────────────────
-const SUGERIDOS = ['/api/getInformeVentas', '/api/getInformeCompras', '/api/getCuentaxCobrar', '/api/getCuentaxPagar', '/api/getInformeCobros', '/api/getInformePagos', '/api/getListFicha']
+const SUGERIDOS = ['/api/Contabilidad/getCuentaxCobrar', '/api/Contabilidad/getLibroDiario']
 function ConexionKame() {
-  const [ruta, setRuta] = useState('/api/getInformeVentas'); const [metodo, setMetodo] = useState<'GET' | 'POST'>('GET')
-  const [query, setQuery] = useState('{}'); const [cuerpo, setCuerpo] = useState('{}')
+  const [ruta, setRuta] = useState('/api/Contabilidad/getCuentaxCobrar'); const [metodo, setMetodo] = useState<'GET' | 'POST'>('GET')
+  const [query, setQuery] = useState('{"fechaVencimientoDesde":"2026-01-01","fechaVencimientoHasta":"2026-12-31"}'); const [cuerpo, setCuerpo] = useState('{}')
   const [pref, setPref] = useState('/api/Contabilidad,/api/Compras,/api/Ventas,/api/Tesoreria,/api/Informes,/api/Maestros')
   const [nom, setNom] = useState('getInformeCompras,getInformeVentas,getLibroCompras,getLibroVentas,getLibroMayor,getLibroDiario,getBalance,getComprobantes,getAsientos,getCentrosCosto,getUnidadesNegocio,getListUnidadNegocio,getListCentroCosto,getListFicha,getListCuentas,getPlanCuentas,getDocumentosCompra,getDocumentosVenta,getCompras,getVentas')
   const [rutaBuk, setRutaBuk] = useState('/api/v1/chile/employees')

@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin'
 
 // Conexión con la API de Kame (solo administradores).
 // Las credenciales viven únicamente en variables de entorno del servidor: KAME_CLIENT_ID y KAME_CLIENT_SECRET.
+export const maxDuration = 60
 const BASE = 'https://api.kameone.cl'
 let cache: { token: string, vence: number } | null = null
 
@@ -213,7 +214,9 @@ export async function POST(req: NextRequest) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return NextResponse.json({ error: 'Fechas inválidas.' }, { status: 400 })
       const t = await obtenerToken()
       const todas: any[] = []; const paginas: string[] = []; let extra: any = null
-      for (let page = 1; page <= 12; page++) {
+      const t0 = Date.now(); let cortado = false
+      for (let page = 1; page <= 80; page++) {
+        if (Date.now() - t0 > 40_000) { cortado = true; break }
         const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
         const j: any = await r.json().catch(() => null)
         if (!r.ok || !j || j.Estado === 'Error') return NextResponse.json({ error: 'Kame respondió con error: ' + JSON.stringify(j).slice(0, 300) }, { status: 502 })
@@ -222,7 +225,7 @@ export async function POST(req: NextRequest) {
         const firma = it.length ? `${it[0].Cuenta}|${it[0].Rut}|${it[0].FolioDocumento}|${it[0].Fecha}` : 'vacia'
         if (paginas.includes(firma) && firma !== 'vacia') break   // la API ignoró la paginación y repite la misma página
         paginas.push(firma); todas.push(...it)
-        if (it.length < 1000) break
+        if (it.length < (Number(j.per_page) || 100)) break
       }
       const por = new Map<string, any>()
       todas.forEach(x => {
@@ -233,7 +236,7 @@ export async function POST(req: NextRequest) {
       const cuentas = Object.fromEntries([...por.entries()].sort())
       const clientes = todas.filter(x => /FACTURA/i.test(String(x.Documento)) && !/^1\.01\.01/.test(String(x.Cuenta)))
       const muestra = clientes.slice(0, 3).map(x => ({ Cuenta: x.Cuenta, Documento: x.Documento, Folio: x.FolioDocumento, Fecha: x.Fecha, Venc: x.FechaVencimiento, Total: x.Total, TotalCP: x.TotalCP, Saldo: x.Saldo, camposExtra: Object.keys(x).join(',') }))
-      const txt = JSON.stringify({ filasTotales: todas.length, paginasLeidas: paginas.length, otrosCamposDeLaRespuesta: extra, cuentas, muestraFacturas: muestra }, null, 2)
+      const txt = JSON.stringify({ filasTotales: todas.length, paginasLeidas: paginas.length, cortadoPorTiempo: cortado, otrosCamposDeLaRespuesta: extra, cuentas, muestraFacturas: muestra }, null, 2)
       return NextResponse.json({ ok: true, status: 200, tipo: 'resumen', largo: txt.length, respuesta: txt })
     }
     if (b.accion === 'sync_pagina') {

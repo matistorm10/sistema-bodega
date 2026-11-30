@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { claveCron } from '@/lib/claveCron'
+import { POST as sincronizar } from '../kame/route'
 
 // Sincronización nocturna (la dispara Vercel Cron, ver vercel.json): Kame (libro diario del mes actual y el anterior),
 // BUK (remuneraciones de los mismos meses) y cuentas por cobrar. Cada trabajo corre en paralelo y el resultado queda en fin_sync_log.
@@ -16,9 +17,9 @@ const rango = (mes: string) => { const [y, m] = mes.split('-').map(Number); cons
 export async function GET(req: NextRequest) {
   // Vercel Cron llama con este agente; el trabajo solo lee de Kame/BUK y guarda en la base, no expone datos.
   if (!/vercel-cron/i.test(req.headers.get('user-agent') || '')) return NextResponse.json({ error: 'No autorizado.' }, { status: 401 })
-  const origen = `https://${req.headers.get('host')}`
+  // Llama directo a la función de servidor (sin pasar por internet, así la protección de despliegues de Vercel no interfiere).
   const llamar = async (cuerpo: Record<string, unknown>) => {
-    const r = await fetch(`${origen}/api/finanzas/kame`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-key': claveCron() }, body: JSON.stringify(cuerpo) })
+    const r = await sincronizar(new NextRequest('http://interno/api/finanzas/kame', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-key': claveCron() }, body: JSON.stringify(cuerpo) }))
     const txt = await r.text(); let j: any = {}; try { j = JSON.parse(txt) } catch { /* respuesta no JSON */ }
     if (!r.ok || j.error) throw new Error(`HTTP ${r.status}: ` + (typeof j.error === 'string' ? j.error : JSON.stringify(j.error ?? txt).slice(0, 250))); return j
   }

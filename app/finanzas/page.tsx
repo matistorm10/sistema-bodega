@@ -772,14 +772,17 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     return () => { vivo = false }
   }, [docVer])
   const [reglas, setReglas] = useState<Record<string, string>>({}); const [recordar, setRecordar] = useState<Record<string, boolean>>({})
+  const [hist, setHist] = useState<Record<string, { catalogo_id: string, veces: number }[]>>({})
 
   const cargar = useCallback(async () => {
-    const [p, v, k, r] = await Promise.all([
+    const [p, v, k, r, h] = await Promise.all([
       supabase.from('fin_partidas').select('*, catalogo:fin_catalogo_partidas(nombre,cuenta,fuente)').eq('unidad_id', unidad.id).order('orden'),
       supabase.from('fin_versiones').select('id').eq('unidad_id', unidad.id),
       cargarCuentas(),
       supabase.from('fin_reglas_proveedor').select('clave,catalogo_id'),
+      supabase.from('fin_historial_proveedor').select('clave,catalogo_id,veces').limit(20000),
     ])
+    const hh: Record<string, { catalogo_id: string, veces: number }[]> = {}; (h.data || []).forEach((x: any) => { (hh[x.clave] = hh[x.clave] || []).push({ catalogo_id: x.catalogo_id, veces: x.veces }) }); Object.values(hh).forEach(l => l.sort((a, b) => b.veces - a.veces)); setHist(hh)
     setReglas(Object.fromEntries((r.data || []).map((x: any) => [x.clave, x.catalogo_id])))
     const ps = p.data || []; setPartidas(ps); setCuentas(k.nombres); setMapaGrupo(k.mapa)
     const vids = (v.data || []).map(x => x.id)
@@ -864,6 +867,14 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     pend.forEach(a => { const p = partidaRegla(claveProv(a), ps); if (p) rows.push({ kame_id: Number(a.kame_id), partida_id: p.id, monto: ((porKame.get(Number(a.kame_id)) || []).find(x => x.partida_id === p.id)?.monto ? Number((porKame.get(Number(a.kame_id)) || []).find(x => x.partida_id === p.id)!.monto) : 0) + pendiente(a) }) })
     if (!rows.length) { setMsg('Ningún proveedor pendiente tiene regla con una subpartida de este proyecto.'); return }
     setOcupado(true); await guardar(rows); setMsg(`${rows.length} movimiento(s) asignados por regla de proveedor.`); await cargar(); setOcupado(false)
+  }
+  // Sugerencia por historial: la subpartida a la que más veces se ha mandado este proveedor (en cualquier proyecto), si este proyecto la tiene en la cuenta.
+  const sugerida = (clave: string, ps: any[]) => { for (const h of hist[clave] || []) { const p = ps.find(q => q.catalogo_id === h.catalogo_id); if (p) return { p, veces: h.veces } } return null }
+  const aplicarReglasTodas = async () => {
+    const rows: { kame_id: number, partida_id: string, monto: number }[] = []
+    grupos.forEach(g => g.pend.forEach(a => { const p = partidaRegla(claveProv(a), g.ps); if (p) { const ex = (porKame.get(Number(a.kame_id)) || []).find(x => x.partida_id === p.id); rows.push({ kame_id: Number(a.kame_id), partida_id: p.id, monto: (ex ? Number(ex.monto) : 0) + pendiente(a) }) } }))
+    if (!rows.length) { setMsg('Ningún proveedor pendiente tiene regla con una subpartida de este proyecto.'); return }
+    setOcupado(true); await guardar(rows); setMsg(`${rows.length} movimiento(s) asignados por regla de proveedor en todas las cuentas.`); await cargar(); setOcupado(false)
   }
   const reasignar = async (x: any, nuevo: string) => {
     if (!nuevo || nuevo === x.partida_id) return
@@ -954,6 +965,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           </div></div>}
 
       <h3 style={{ fontSize: 14, margin: '4px 0 6px' }}>Costos: presupuesto vs real</h3>
+      {(() => { const n = grupos.reduce((t, g) => t + g.pend.filter(a => partidaRegla(claveProv(a), g.ps)).length, 0)
+        return n > 0 ? <div style={{ margin: '0 0 8px', fontSize: 12, color: '#475467' }}>{n} movimiento(s) pendientes ya tienen regla de proveedor. <button disabled={ocupado} onClick={aplicarReglasTodas} style={{ ...btn(true, ocupado), padding: '3px 10px', fontSize: 12, marginLeft: 6 }}>Aplicar reglas en todas las cuentas ({n})</button></div> : null })()}
       {msg && <p style={{ fontSize: 12, margin: '0 0 8px', color: /^(No|El|Elige)/.test(msg) ? '#b42318' : '#067647' }}>{msg}</p>}
       {partidas.length === 0 && <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Este proyecto aún no tiene subpartidas ni presupuesto: defínelos en la pestaña Presupuesto. Mientras tanto ves el costo por cuenta contable.</p>}
 
@@ -986,11 +999,12 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
                   return <div style={{ padding: '6px 8px', paddingLeft: 8 + 2 * 22, fontSize: 12, color: '#475467' }}>{nReg > 0 ? <>{nReg} movimiento(s) tienen regla de proveedor. <button disabled={ocupado} onClick={() => aplicarReglas(g.pend, g.ps)} style={{ ...btn(true, ocupado), padding: '3px 8px', fontSize: 12, marginLeft: 6 }}>Aplicar reglas</button></> : 'Marca «Recordar proveedor» al asignar para que ese proveedor vaya siempre a la misma subpartida.'}</div> })()}
                 {abiertos[pk] && (g.ps.length === 0 ? <p style={{ fontSize: 12, color: '#667085', padding: '6px 8px', paddingLeft: 8 + 2 * 22 }}>Para asignar estos costos, agrega primero subpartidas de esta cuenta al proyecto (pestaña Presupuesto).</p> :
                   grupoProv(g.pend).map(([k, pv]) => {
-                    const vk = pk + '|' + k; const sk = 'sel|' + vk; const reg = partidaRegla(k, g.ps); const elegidaProv = sel[sk] || reg?.id || ''
+                    const vk = pk + '|' + k; const sk = 'sel|' + vk; const reg = partidaRegla(k, g.ps); const sug = reg ? null : sugerida(k, g.ps); const elegidaProv = sel[sk] || reg?.id || sug?.p.id || ''
                     return <div key={vk}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 8px', paddingLeft: 8 + 2 * 22, fontSize: 13, borderBottom: '1px solid #f2f4f7' }}>
                         <span onClick={() => toggle(vk)} style={{ cursor: 'pointer', flex: 1 }}><span style={{ color: '#98a2b3' }}>{abiertos[vk] ? '▾' : '▸'} </span>{pv.n} <span style={{ color: '#98a2b3' }}>· {pv.rows.length} mov.</span></span>
                         <span style={{ width: 100, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(pv.rows.reduce((t: number, a: any) => t + pendiente(a), 0))}</span>
+                        {sug && !sel[sk] && <span title="Según lo que has asignado antes a este proveedor en tus proyectos. Ya viene elegida; cámbiala si no corresponde." style={{ fontSize: 11, padding: '1px 6px', borderRadius: 99, background: '#fef9c3', color: '#854d0e' }}>sugerida: {sug.p.nombre} ({sug.veces} {sug.veces === 1 ? 'vez' : 'veces'})</span>}
                         {reg && <span title="Regla de proveedor" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 99, background: '#e0f2fe', color: '#075985' }}>regla: {reg.nombre} <span onClick={() => quitarRegla(k)} style={{ cursor: 'pointer' }} title="Quitar regla">✕</span></span>}
                         <select value={elegidaProv} onChange={e => setSel(s => ({ ...s, [sk]: e.target.value }))} style={{ ...inp, padding: '3px 6px', fontSize: 12 }}><option value="">Subpartida…</option>{g.ps.map(q => <option key={q.id} value={q.id}>{q.nombre}</option>)}</select>
                         <label style={{ fontSize: 11, color: '#667085', whiteSpace: 'nowrap' }}><input type="checkbox" checked={!!recordar[vk]} onChange={e => setRecordar(r => ({ ...r, [vk]: e.target.checked }))} /> Recordar proveedor</label>

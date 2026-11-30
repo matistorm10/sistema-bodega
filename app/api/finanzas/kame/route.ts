@@ -119,19 +119,26 @@ export async function POST(req: NextRequest) {
         return datos
       }
       const [y, m] = mes.split('-')
-      const [liqs, emps] = await Promise.all([todas(`/api/v1/chile/payroll_detail/month?date=01-${m}-${y}`), todas('/api/v1/chile/employees')])
+      const [liqs, empsAct, empsIna] = await Promise.all([todas(`/api/v1/chile/payroll_detail/month?date=01-${m}-${y}`), todas('/api/v1/chile/employees'), todas('/api/v1/chile/employees?status=inactivo').catch(() => [] as any[])])
+      // Fichas ya terminadas (otros centros de costo): pueden no venir en la lista por defecto.
+      const idsAct = new Set(empsAct.map((e: any) => String(e.id)))
+      const emps = [...empsAct, ...empsIna.filter((e: any) => !idsAct.has(String(e.id)))]
       if (!liqs.length) return NextResponse.json({ error: `BUK no tiene liquidaciones para ${mes}; no se modificó nada.` }, { status: 404 })
       const ini = `${y}-${m}-01`, fin = `${y}-${m}-${String(new Date(Number(y), Number(m), 0).getDate()).padStart(2, '0')}`
       // Cada persona puede tener varias fichas (una por centro de costo / contrato). Se guardan TODAS para
       // poder asignar cada liquidación a la ficha que la generó, no a la ficha actual de la persona.
       const fichas = new Map<string, { nombre: string, jobs: any[] }>()
+      // En BUK cada ficha es un "employee" distinto (employee_id) de la misma persona (person_id): la liquidación trae employee_id.
+      const porEmpleadoId = new Map<string, { nombre: string, jobs: any[] }>()
       emps.forEach(e => {
         const js: any[] = [...(Array.isArray(e.jobs) ? e.jobs : []), e.current_job].filter(Boolean)
         const vistos = new Set<string>(); const unicos = js.filter(j => { const k = String(j.id ?? j.start_date + '|' + j.cost_center); if (vistos.has(k)) return false; vistos.add(k); return true })
-        fichas.set(String(e.rut || ''), { nombre: String(e.full_name || ''), jobs: unicos })
+        const reg = { nombre: String(e.full_name || ''), jobs: unicos }
+        fichas.set(String(e.rut || ''), reg)
+        if (e.id !== undefined && e.id !== null) porEmpleadoId.set(String(e.id), reg)
       })
       const vigentes = (jobs: any[]) => jobs.filter(j => String(j.start_date || '0000') <= fin && (!j.end_date || String(j.end_date) >= ini)).sort((a, c) => String(c.start_date).localeCompare(String(a.start_date)))
-      const cuenta = { porFicha: 0, porCentroEnLiq: 0, porFecha: 0, actual: 0 }
+      const cuenta = { porFichaEmpleado: 0, porFicha: 0, porCentroEnLiq: 0, porFecha: 0, actual: 0, empleadoIdNoEncontrado: 0 }
       // ¿Trae la liquidación misma la ficha (job_id) o el centro de costo? Se busca en cualquier campo que contenga "job" / "cost_center".
       const idFichaLiq = (x: any): string | null => { for (const [k, v] of Object.entries(x)) { if (/job/i.test(k)) { const id = (v && typeof v === 'object') ? (v as any).id : v; if (id !== null && id !== undefined && id !== '' && typeof id !== 'object') return String(id) } } return null }
       const centroEnLiq = (x: any): string => { for (const [k, v] of Object.entries(x)) { if (/cost_?cent|cecos|centro/i.test(k)) { const t = (v && typeof v === 'object') ? ((v as any).name || (v as any).nombre) : v; if (typeof t === 'string' && t.trim()) return t.trim() } } return '' }
@@ -142,14 +149,17 @@ export async function POST(req: NextRequest) {
       ;(al || []).forEach(a => { if (a.unidad_id) mapa.set(norm(a.centro_texto), a.unidad_id) })
       const sinMapa = new Set<string>()
       const filas = liqs.map(x => {
-        const f = fichas.get(String(x.rut || ''))
+        const fEmp = x.employee_id !== undefined && x.employee_id !== null ? porEmpleadoId.get(String(x.employee_id)) : undefined
+        if (!fEmp) cuenta.empleadoIdNoEncontrado++
+        const f = fEmp || fichas.get(String(x.rut || ''))
         const haberes = Number(x.income_gross) || 0
         const aporte = (x.lines_settlement || []).filter((l: any) => l.type === 'aporte').reduce((a: number, l: any) => a + (Number(l.amount) || 0), 0)
         const jobs = f?.jobs || []
         const idLiq = idFichaLiq(x)
         let job: any = idLiq ? jobs.find(j => String(j.id) === idLiq) : undefined
         let centro = ''
-        if (job) { cuenta.porFicha++; centro = String(job.cost_center || '').trim() }
+        if (fEmp && !job) { job = vigentes(jobs)[0] || jobs[jobs.length - 1]; cuenta.porFichaEmpleado++; centro = String(job?.cost_center || '').trim() }
+        else if (job) { cuenta.porFicha++; centro = String(job.cost_center || '').trim() }
         else if (centroEnLiq(x)) { cuenta.porCentroEnLiq++; centro = centroEnLiq(x) }
         else { job = vigentes(jobs)[0]; if (job) cuenta.porFecha++; else { job = jobs[jobs.length - 1]; cuenta.actual++ } centro = String(job?.cost_center || '').trim() }
         const cargo = String(job?.role?.name || '')

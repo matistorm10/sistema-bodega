@@ -774,17 +774,19 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const [reglas, setReglas] = useState<Record<string, string>>({}); const [recordar, setRecordar] = useState<Record<string, boolean>>({})
   const [hist, setHist] = useState<Record<string, { catalogo_id: string, veces: number }[]>>({})
   const [catAll, setCatAll] = useState<any[]>([])
+  const [notas, setNotas] = useState<Record<string, string>>({}); const [notaEdit, setNotaEdit] = useState('')
 
   const cargar = useCallback(async () => {
-    const [p, v, k, r, h, cg] = await Promise.all([
+    const [p, v, k, r, h, cg, nt] = await Promise.all([
       supabase.from('fin_partidas').select('*, catalogo:fin_catalogo_partidas(nombre,cuenta,fuente)').eq('unidad_id', unidad.id).order('orden'),
       supabase.from('fin_versiones').select('id').eq('unidad_id', unidad.id),
       cargarCuentas(),
       supabase.from('fin_reglas_proveedor').select('clave,catalogo_id'),
       supabase.from('fin_historial_proveedor').select('clave,catalogo_id,veces').limit(20000),
       supabase.from('fin_catalogo_partidas').select('id,nombre,cuenta,fuente'),
+      supabase.from('fin_proveedor_notas').select('clave,nota'),
     ])
-    setCatAll(cg.data || [])
+    setCatAll(cg.data || []); setNotas(Object.fromEntries((nt.data || []).map((x: any) => [x.clave, x.nota])))
     const hh: Record<string, { catalogo_id: string, veces: number }[]> = {}; (h.data || []).forEach((x: any) => { (hh[x.clave] = hh[x.clave] || []).push({ catalogo_id: x.catalogo_id, veces: x.veces }) }); Object.values(hh).forEach(l => l.sort((a, b) => b.veces - a.veces)); setHist(hh)
     setReglas(Object.fromEntries((r.data || []).map((x: any) => [x.clave, x.catalogo_id])))
     const ps = p.data || []; setPartidas(ps); setCuentas(k.nombres); setMapaGrupo(k.mapa)
@@ -920,6 +922,14 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
       <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#667085' }}>{ppto == null ? '' : $(ppto)}</div>
     </div>
   )
+  const guardarNota = async (a: any) => {
+    const clave = claveProv(a); const texto = notaEdit.trim()
+    const { error } = texto ? await supabase.from('fin_proveedor_notas').upsert({ clave, proveedor: nombreProv(a), nota: texto, actualizado_en: new Date().toISOString() }) : await supabase.from('fin_proveedor_notas').delete().eq('clave', clave)
+    if (error) { setMsg('No se pudo guardar la nota: ' + error.message); return }
+    setNotas(n => { const m = { ...n }; if (texto) m[clave] = texto; else delete m[clave]; return m }); setMsg(texto ? 'Nota del proveedor guardada.' : 'Nota del proveedor borrada.')
+  }
+  useEffect(() => { setNotaEdit(docVer ? (notas[claveProv(docVer)] || '') : '') }, [docVer]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chipNota = (k: string, doc: any) => k === '(sin proveedor)' ? null : <span onClick={e => { e.stopPropagation(); setDocVer(doc) }} title={notas[k] ? notas[k] : 'Agregar una nota sobre este proveedor (quién es, qué vende)'} style={{ cursor: 'pointer', fontSize: 11, marginLeft: 6, color: notas[k] ? '#475467' : '#98a2b3', fontStyle: notas[k] ? 'italic' : undefined }}>{notas[k] ? '📝 ' + (notas[k].length > 60 ? notas[k].slice(0, 60) + '…' : notas[k]) : '✎ nota'}</span>
   const grupoProv = (rows: any[]) => { const m: Record<string, { n: string, rows: any[] }> = {}; rows.forEach(a => { const k = claveProv(a.a || a); m[k] = m[k] || { n: nombreProv(a.a || a), rows: [] }; m[k].rows.push(a) }); return Object.entries(m) }
 
   return (
@@ -937,6 +947,11 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
               <button onClick={() => setDocVer(null)} style={{ ...btn(false), padding: '2px 10px' }}>Cerrar</button></div>
             {fila('Proveedor', <b>{a.doc_nombre || '—'}</b>)}
             {fila('RUT', a.doc_rut || '—')}
+            {(a.doc_rut || a.doc_nombre) && <div style={{ margin: '6px 0 8px', padding: 8, background: '#f9fafb', borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#344054', marginBottom: 4 }}>Nota sobre este proveedor <span style={{ fontWeight: 400, color: '#667085' }}>(quién es, qué vende; se ve en todos los proyectos)</span></div>
+              <textarea value={notaEdit} onChange={e => setNotaEdit(e.target.value)} rows={3} placeholder="Ej. Ferretería industrial de Antofagasta; vende pernos y soldadura." style={{ ...inp, width: '100%', boxSizing: 'border-box', fontFamily: 'inherit' }} />
+              <div style={{ marginTop: 4, display: 'flex', gap: 8, alignItems: 'center' }}><button onClick={() => guardarNota(a)} disabled={notaEdit.trim() === (notas[claveProv(a)] || '')} style={{ ...btn(true, notaEdit.trim() === (notas[claveProv(a)] || '')), padding: '3px 10px', fontSize: 12 }}>Guardar nota</button>{notas[claveProv(a)] && <span style={{ fontSize: 11, color: '#067647' }}>Guardada</span>}</div>
+            </div>}
             {fila('Fecha', fechaCL(String(a.fecha).slice(0, 10)))}
             {fila('Comprobante Kame', `${a.tipo_comprobante || '—'} ${a.folio_comprobante || ''}`)}
             {fila('Glosa', a.comentario_det || a.comentario || '(sin glosa)')}
@@ -1011,7 +1026,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
                 {abiertos[pk] && grupoProv(dp.map(x => ({ x, a: asiMap.get(Number(x.kame_id)) }))).map(([k, pv]) => {
                   const vk = pk + '|' + k
                   return <div key={vk}>
-                    <Fila nivel={2} k={vk} nombre={pv.n} real={pv.rows.reduce((t: number, r: any) => t + Number(r.x.monto), 0)} ppto={null} extra={<span style={{ color: '#98a2b3' }}> · {pv.rows.length} doc.</span>} />
+                    <Fila nivel={2} k={vk} nombre={<>{pv.n}{chipNota(k, pv.rows[0].a)}</>} real={pv.rows.reduce((t: number, r: any) => t + Number(r.x.monto), 0)} ppto={null} extra={<span style={{ color: '#98a2b3' }}> · {pv.rows.length} doc.</span>} />
                     {abiertos[vk] && pv.rows.sort((r: any, s: any) => String(r.a.fecha).localeCompare(String(s.a.fecha))).map((r: any) => <div key={r.x.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 8px', paddingLeft: 8 + 3 * 22, fontSize: 12, color: '#475467', borderBottom: '1px solid #f9fafb' }}>
                       <span style={{ width: 80 }}>{String(r.a.fecha).slice(0, 10)}</span><span style={{ flex: 1 }}><span onClick={() => setDocVer(r.a)} style={{ cursor: 'pointer', textDecoration: 'underline dotted' }} title="Ver el detalle de este documento">{nombreDoc(r.a)}</span>{(r.a.comentario_det || r.a.comentario) && <span style={{ color: '#98a2b3' }}> · {String(r.a.comentario_det || r.a.comentario).slice(0, 70)}</span>}</span><span style={{ width: 100, textAlign: 'right' }}>{$(Number(r.x.monto))}</span>
                       <select value="" onChange={e => reasignar(r.x, e.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12 }}><option value="">Cambiar a…</option>{g.ps.filter(q => q.id !== p.id).map(q => <option key={q.id} value={q.id}>{q.nombre}</option>)}</select>
@@ -1031,7 +1046,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
                     const vk = pk + '|' + k; const sk = 'sel|' + vk; const reg = partidaRegla(k, g.ps); const sug = reg ? null : sugerida(k, g.ps); const elegidaProv = sel[sk] || reg?.id || sug?.p.id || ''
                     return <div key={vk}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 8px', paddingLeft: 8 + 2 * 22, fontSize: 13, borderBottom: '1px solid #f2f4f7' }}>
-                        <span onClick={() => toggle(vk)} style={{ cursor: 'pointer', flex: 1 }}><span style={{ color: '#98a2b3' }}>{abiertos[vk] ? '▾' : '▸'} </span>{pv.n} <span style={{ color: '#98a2b3' }}>· {pv.rows.length} mov.</span></span>
+                        <span onClick={() => toggle(vk)} style={{ cursor: 'pointer', flex: 1 }}><span style={{ color: '#98a2b3' }}>{abiertos[vk] ? '▾' : '▸'} </span>{pv.n} <span style={{ color: '#98a2b3' }}>· {pv.rows.length} mov.</span>{chipNota(k, pv.rows[0])}</span>
                         <span style={{ width: 100, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(pv.rows.reduce((t: number, a: any) => t + pendiente(a), 0))}</span>
                         {sug && !sel[sk] && <span title="Según lo que has asignado antes a este proveedor en tus proyectos. Ya viene elegida; cámbiala si no corresponde." style={{ fontSize: 11, padding: '1px 6px', borderRadius: 99, background: '#fef9c3', color: '#854d0e' }}>sugerida: {sug.p.nombre} ({sug.veces} {sug.veces === 1 ? 'vez' : 'veces'})</span>}
                         {reg && <span title="Regla de proveedor" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 99, background: '#e0f2fe', color: '#075985' }}>regla: {reg.nombre} <span onClick={() => quitarRegla(k)} style={{ cursor: 'pointer' }} title="Quitar regla">✕</span></span>}

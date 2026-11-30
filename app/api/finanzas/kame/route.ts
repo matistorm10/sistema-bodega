@@ -122,13 +122,19 @@ export async function POST(req: NextRequest) {
       const [liqs, emps] = await Promise.all([todas(`/api/v1/chile/payroll_detail/month?date=01-${m}-${y}`), todas('/api/v1/chile/employees')])
       if (!liqs.length) return NextResponse.json({ error: `BUK no tiene liquidaciones para ${mes}; no se modificó nada.` }, { status: 404 })
       const ini = `${y}-${m}-01`, fin = `${y}-${m}-${String(new Date(Number(y), Number(m), 0).getDate()).padStart(2, '0')}`
-      const ficha = new Map<string, { nombre: string, cargo: string, centro: string }>()
+      // Cada persona puede tener varias fichas (una por centro de costo / contrato). Se guardan TODAS para
+      // poder asignar cada liquidación a la ficha que la generó, no a la ficha actual de la persona.
+      const fichas = new Map<string, { nombre: string, jobs: any[] }>()
       emps.forEach(e => {
-        const js: any[] = (Array.isArray(e.jobs) && e.jobs.length ? e.jobs : [e.current_job]).filter(Boolean)
-        const vig = js.filter(j => String(j.start_date || '0000') <= fin && (!j.end_date || String(j.end_date) >= ini)).sort((a, c) => String(c.start_date).localeCompare(String(a.start_date)))
-        const j = vig[0] || e.current_job
-        ficha.set(String(e.rut || ''), { nombre: String(e.full_name || ''), cargo: String(j?.role?.name || ''), centro: String(j?.cost_center || '').trim() })
+        const js: any[] = [...(Array.isArray(e.jobs) ? e.jobs : []), e.current_job].filter(Boolean)
+        const vistos = new Set<string>(); const unicos = js.filter(j => { const k = String(j.id ?? j.start_date + '|' + j.cost_center); if (vistos.has(k)) return false; vistos.add(k); return true })
+        fichas.set(String(e.rut || ''), { nombre: String(e.full_name || ''), jobs: unicos })
       })
+      const vigentes = (jobs: any[]) => jobs.filter(j => String(j.start_date || '0000') <= fin && (!j.end_date || String(j.end_date) >= ini)).sort((a, c) => String(c.start_date).localeCompare(String(a.start_date)))
+      const cuenta = { porFicha: 0, porCentroEnLiq: 0, porFecha: 0, actual: 0 }
+      // ¿Trae la liquidación misma la ficha (job_id) o el centro de costo? Se busca en cualquier campo que contenga "job" / "cost_center".
+      const idFichaLiq = (x: any): string | null => { for (const [k, v] of Object.entries(x)) { if (/job/i.test(k)) { const id = (v && typeof v === 'object') ? (v as any).id : v; if (id !== null && id !== undefined && id !== '' && typeof id !== 'object') return String(id) } } return null }
+      const centroEnLiq = (x: any): string => { for (const [k, v] of Object.entries(x)) { if (/cost_?cent|cecos|centro/i.test(k)) { const t = (v && typeof v === 'object') ? ((v as any).name || (v as any).nombre) : v; if (typeof t === 'string' && t.trim()) return t.trim() } } return '' }
       const norm = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
       const { data: us } = await supabaseAdmin.from('fin_unidades').select('id,nombre')
       const { data: al } = await supabaseAdmin.from('fin_alias_centro').select('centro_texto,unidad_id')
@@ -136,13 +142,20 @@ export async function POST(req: NextRequest) {
       ;(al || []).forEach(a => { if (a.unidad_id) mapa.set(norm(a.centro_texto), a.unidad_id) })
       const sinMapa = new Set<string>()
       const filas = liqs.map(x => {
-        const f = ficha.get(String(x.rut || ''))
+        const f = fichas.get(String(x.rut || ''))
         const haberes = Number(x.income_gross) || 0
         const aporte = (x.lines_settlement || []).filter((l: any) => l.type === 'aporte').reduce((a: number, l: any) => a + (Number(l.amount) || 0), 0)
-        const centro = f?.centro || ''
+        const jobs = f?.jobs || []
+        const idLiq = idFichaLiq(x)
+        let job: any = idLiq ? jobs.find(j => String(j.id) === idLiq) : undefined
+        let centro = ''
+        if (job) { cuenta.porFicha++; centro = String(job.cost_center || '').trim() }
+        else if (centroEnLiq(x)) { cuenta.porCentroEnLiq++; centro = centroEnLiq(x) }
+        else { job = vigentes(jobs)[0]; if (job) cuenta.porFecha++; else { job = jobs[jobs.length - 1]; cuenta.actual++ } centro = String(job?.cost_center || '').trim() }
+        const cargo = String(job?.role?.name || '')
         const unidad_id = centro ? (mapa.get(norm(centro)) || null) : null
         if (!unidad_id) sinMapa.add(centro || '(sin centro)')
-        return { periodo: mes, rut: String(x.rut || ''), nombre: f?.nombre || null, cargo: f?.cargo || null, centro_texto: centro || null, unidad_id, haberes, aporte_patronal: aporte, costo_empresa: haberes + aporte, abierta: x.closed === false }
+        return { periodo: mes, rut: String(x.rut || ''), nombre: f?.nombre || null, cargo: cargo || null, centro_texto: centro || null, unidad_id, haberes, aporte_patronal: aporte, costo_empresa: haberes + aporte, abierta: x.closed === false }
       })
       const omitidas = filas.filter(f => !f.unidad_id).length
       const filasOk = filas.filter(f => f.unidad_id)
@@ -153,7 +166,7 @@ export async function POST(req: NextRequest) {
         if (error) return NextResponse.json({ error: 'No se pudo guardar: ' + error.message }, { status: 500 })
       }
       const tot = filasOk.reduce((a, f) => ({ h: a.h + f.haberes, ap: a.ap + f.aporte_patronal, c: a.c + f.costo_empresa }), { h: 0, ap: 0, c: 0 })
-      return NextResponse.json({ ok: true, mes, personas: filasOk.length, omitidas, haberes: Math.round(tot.h), aporte_patronal: Math.round(tot.ap), costo_empresa: Math.round(tot.c), abiertas: liqs.filter(x => x.closed === false).length, centrosSinUnidad: [...sinMapa] })
+      return NextResponse.json({ ok: true, mes, personas: filasOk.length, omitidas, haberes: Math.round(tot.h), aporte_patronal: Math.round(tot.ap), costo_empresa: Math.round(tot.c), abiertas: liqs.filter(x => x.closed === false).length, centrosSinUnidad: [...sinMapa], asignadasPor: cuenta, camposLiquidacion: Object.keys(liqs[0] || {}) })
     }
     if (b.accion === 'buk_conciliar') {
       // Trae TODAS las páginas de un mes de BUK y lo compara con la planilla guardada. Solo devuelve totales (sin datos personales).

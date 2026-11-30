@@ -205,7 +205,7 @@ export default function Ficha() {
               </div>
             ) : <p style={{ margin: '0 0 10px', fontSize: '12.5px', color: '#b7791f' }}>Este trabajador no tiene un contrato vigente hoy.</p>}
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <div style={{ flex: '2 1 240px' }}><label style={label}>Contrato *</label><select value={fa.contrato_id} onChange={e => setFa({ ...fa, contrato_id: e.target.value })} style={input}><option value="">— elegir —</option>{contratos.map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
+              <div style={{ flex: '2 1 240px' }}><label style={label}>Contrato *</label><select value={fa.contrato_id} onChange={e => setFa({ ...fa, contrato_id: e.target.value })} style={input}><option value="">— elegir —</option>{contratos.filter(c => c.activo !== false).map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
               <div style={{ flex: '0 1 150px' }}><label style={label}>Desde *</label><input type="date" min="2000-01-01" max="2100-12-31" value={fa.desde} onChange={e => setFa({ ...fa, desde: e.target.value })} style={input} /></div>
               <div style={{ flex: '0 1 110px' }}><label style={label}>Régimen</label><input value={fa.regimen} onChange={e => setFa({ ...fa, regimen: e.target.value })} placeholder="14x14" style={input} /></div>
               <div style={{ flex: '1 1 150px' }}><label style={label}>Tipo de contrato</label><select value={fa.tipo_contrato} onChange={e => setFa({ ...fa, tipo_contrato: e.target.value })} style={input}><option value="">—</option>{Object.entries(TIPOS_CONTRATO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
@@ -222,7 +222,7 @@ export default function Ficha() {
           <div key={a.id} style={{ borderTop: '1px solid #eef1f6', padding: '8px 0', fontSize: '13px' }}>
             {ed && ed.id === a.id ? (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                <div style={{ flex: '2 1 280px' }}><label style={label}>Contrato</label><select value={ed.contrato_id} onChange={e => setEd({ ...ed, contrato_id: e.target.value })} style={input}>{contratos.map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
+                <div style={{ flex: '2 1 280px' }}><label style={label}>Contrato</label><select value={ed.contrato_id} onChange={e => setEd({ ...ed, contrato_id: e.target.value })} style={input}>{contratos.filter(c => c.activo !== false || c.id === ed.contrato_id).map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
                 <div style={{ flex: '0 1 140px' }}><label style={label}>Inicio del contrato</label><input type="date" min="2000-01-01" max="2100-12-31" value={ed.desde} onChange={e => setEd({ ...ed, desde: e.target.value })} style={input} /></div>
                 <div style={{ flex: '1 1 140px' }}><label style={label}>Tipo</label><select value={ed.tipo_contrato} onChange={e => setEd({ ...ed, tipo_contrato: e.target.value })} style={input}><option value="">—</option>{Object.entries(TIPOS_CONTRATO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
                 <div style={{ flex: '0 1 140px' }}><label style={label}>Vence (fin del plazo fijo)</label><input type="date" min="2000-01-01" max="2100-12-31" value={ed.vence} onChange={e => setEd({ ...ed, vence: e.target.value })} style={input} /></div>

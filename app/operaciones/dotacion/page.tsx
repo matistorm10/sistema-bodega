@@ -41,7 +41,7 @@ export default function Dotacion() {
         <>
           <div style={{ ...card, marginBottom: '12px' }}>
             <label style={label}>Contrato</label>
-            <select value={cid} onChange={e => { setCid(e.target.value); setAbierto(null) }} style={input}><option value="">— elegir contrato —</option>{contratos.map(c => <option key={c.id} value={c.id}>{etiquetaContrato(c, 90)}</option>)}</select>
+            <select value={cid} onChange={e => { setCid(e.target.value); setAbierto(null) }} style={input}><option value="">— elegir contrato —</option>{contratos.filter(c => c.activo !== false || c.id === cid).map(c => <option key={c.id} value={c.id}>{etiquetaContrato(c, 90)}</option>)}</select>
             <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#667085' }}>Cada cupo es un cargo vendido al cliente. Los cupos sin nombre aparecen como «Vacante» en la grilla de Turnos, en «Por contratar».</p>
           </div>
           {msg && <p style={{ fontSize: '12.5px', color: '#c5221f' }}>{msg}</p>}

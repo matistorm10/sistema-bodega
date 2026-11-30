@@ -182,7 +182,8 @@ export async function retirarTrabajador(id: string, fecha: string, motivo: strin
 }
 
 // Contratos que la persona puede ver en Operaciones: todos si es administración/reclutamiento; si no, solo los que se le asignaron.
-export async function traerContratosOp(cols = 'id,nombre,cliente:pr_clientes_informe(nombre),referencia') {
+// Incluye «activo»: los contratos inactivos no se ofrecen en selectores (siguen existiendo para mostrar el historial).
+export async function traerContratosOp(cols = 'id,nombre,cliente:pr_clientes_informe(nombre),referencia,activo') {
   const r = await supabase.from('pr_contratos').select(cols).order('nombre')
   const { data: completo } = await supabase.rpc('op_completo')
   if (completo) return r

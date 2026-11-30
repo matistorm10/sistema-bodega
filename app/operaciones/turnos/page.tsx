@@ -66,6 +66,7 @@ export default function GrillaTurnos() {
     setListo(true)
     cargar()
   }, [])
+  const inactivos = useMemo(() => new Set(contratosRaw.filter((c: any) => c.activo === false).map((c: any) => c.id as string)), [contratosRaw])
   const nCont = (id?: string) => etiquetaContrato(contratos.find(x => x.id === id))
   const vueloDe = useMemo(() => { const m = new Map<string, Vuelo[]>(); vuelos.forEach(v => { const k = v.trabajador_id + '|' + v.fecha; m.set(k, [...(m.get(k) || []), v]) }); return m }, [vuelos])
   const falloDe = useMemo(() => { const m = new Map<string, Fallo>(); fallos.forEach(f => m.set(f.trabajador_id + '|' + f.fecha, f)); return m }, [fallos])
@@ -74,8 +75,8 @@ export default function GrillaTurnos() {
   // Cargos del personal que está en la grilla (activos y del/los contratos elegidos), más los cupos de esos contratos
   const cargos = useMemo(() => Array.from(new Set([
     ...trab.filter(t => (!soloActivos || t.activo) && (t.tipo_personal === 'backoffice' ? (contrato.length === 0 || contrato.includes(BACKOFFICE_ID)) : asigs.some(a => a.trabajador_id === t.id && a.desde <= hasta && (!a.hasta || a.hasta >= desde) && (contrato.length === 0 || contrato.includes(a.contrato_id))))).map(t => t.cargo),
-    ...cupos.filter(c => contrato.length === 0 || contrato.includes(c.contrato_id)).map(c => c.cargo)
-  ].filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es')) as string[], [trab, cupos, asigs, contrato, soloActivos, desde, hasta])
+    ...cupos.filter(c => !inactivos.has(c.contrato_id) && (contrato.length === 0 || contrato.includes(c.contrato_id))).map(c => c.cargo)
+  ].filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es')) as string[], [trab, cupos, asigs, contrato, soloActivos, desde, hasta, inactivos])
   useEffect(() => { if (!cargando && fCargo && !cargos.includes(fCargo)) setFCargo('') }, [cargando, cargos, fCargo])
   const segMeses = useMemo(() => { const r: { k: string, n: number, i: number }[] = []; dias.forEach((d, i) => { const k = d.slice(0, 7); const u = r[r.length - 1]; if (u && u.k === k) u.n++; else r.push({ k, n: 1, i }) }); return r }, [dias])
 
@@ -95,7 +96,7 @@ export default function GrillaTurnos() {
     return { t, celdas, contratoPrincipal: vista.contrato_id, vista }
   }).filter(Boolean) as { t: any, celdas: { a?: Asig, en: boolean }[], contratoPrincipal: string, vista: Asig }[], [trab, asigs, turnos, contrato, dias, desde, hasta, soloActivos, fCargo])
   // Cupos (cargos vendidos) sin cubrir o cuyo trabajador aún no tiene contrato en ese contrato
-  const porContratar = useMemo(() => cupos.filter(c => (contrato.length === 0 || contrato.includes(c.contrato_id)) && (!fCargo || c.cargo === fCargo) && (() => {
+  const porContratar = useMemo(() => cupos.filter(c => !inactivos.has(c.contrato_id) && (contrato.length === 0 || contrato.includes(c.contrato_id)) && (!fCargo || c.cargo === fCargo) && (() => {
     if (!c.trabajador_id) return true
     const t = trab.find(x => x.id === c.trabajador_id); if (!t || (soloActivos && !t.activo)) return false
     return !asigs.some(a => a.trabajador_id === c.trabajador_id && a.contrato_id === c.contrato_id && (!a.hasta || a.hasta >= hoy))
@@ -392,7 +393,7 @@ export default function GrillaTurnos() {
         <div onClick={() => setEc(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(16,24,40,.45)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div onClick={e => e.stopPropagation()} style={{ ...card, width: '100%', maxWidth: '420px', maxHeight: '90vh', overflowY: 'auto' }}>
             <p style={{ margin: '0 0 2px', fontWeight: 700, fontSize: '14px' }}>{ec.nombre}</p>
-            <div style={{ margin: '0 0 8px' }}><label style={label}>Contrato</label><select value={ec.contrato_id} onChange={e => setEc({ ...ec, contrato_id: e.target.value })} style={input}>{contratos.filter(c => c.id !== BACKOFFICE_ID).map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
+            <div style={{ margin: '0 0 8px' }}><label style={label}>Contrato</label><select value={ec.contrato_id} onChange={e => setEc({ ...ec, contrato_id: e.target.value })} style={input}>{contratos.filter(c => c.id !== BACKOFFICE_ID && (c.activo !== false || c.id === ec.contrato_id)).map(c => <option key={c.id} value={c.id}>{nCont(c.id)}</option>)}</select></div>
             {(() => { const a = asigs.find(x => x.id === ec.id); if (!a || !a.vence || a.tipo_contrato === 'indefinido') return null
               const n = diasEntre(hoy, a.vence); const nom = a.tipo_contrato ? TIPOS_CONTRATO[a.tipo_contrato] : 'El contrato'
               const rojo = n <= 15, amb = n <= 30

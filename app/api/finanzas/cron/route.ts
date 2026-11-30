@@ -5,7 +5,7 @@ import { POST as sincronizar } from '../kame/route'
 
 // Sincronización nocturna (la dispara Vercel Cron, ver vercel.json): Kame (libro diario del mes actual y el anterior),
 // BUK (remuneraciones de los mismos meses) y cuentas por cobrar. Cada trabajo corre en paralelo y el resultado queda en fin_sync_log.
-export const maxDuration = 60
+export const maxDuration = 300
 
 const mesesSantiago = () => {
   const hoy = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }))
@@ -28,6 +28,8 @@ export async function GET(req: NextRequest) {
     for (let page = 1; page <= 15; page++) { const j = await llamar({ accion: 'sync_pagina', desde, hasta, page }); guardadas += j.guardadas || 0; if (!j.hayMas) break }
     return { mes, guardadas }
   }
+  // Se anota el inicio de inmediato: si la función se corta por tiempo, el registro queda como «no terminó» en vez de desaparecer.
+  const { data: fila } = await supabaseAdmin.from('fin_sync_log').insert({ ok: false, detalle: { estado: 'en curso' } }).select('id').single()
   const [actual, anterior] = mesesSantiago()
   const trabajos: [string, () => Promise<any>][] = [
     [`kame ${actual}`, () => libro(actual)], [`kame ${anterior}`, () => libro(anterior)],
@@ -36,6 +38,7 @@ export async function GET(req: NextRequest) {
   ]
   const res = await Promise.all(trabajos.map(async ([n, f]) => { try { return { trabajo: n, ok: true, ...(await f()) } } catch (e: any) { return { trabajo: n, ok: false, error: String(e.message || e).slice(0, 200) } } }))
   const ok = res.every(r => r.ok)
-  await supabaseAdmin.from('fin_sync_log').insert({ ok, detalle: { resultados: res } })
+  if (fila) await supabaseAdmin.from('fin_sync_log').update({ ok, ejecutado_en: new Date().toISOString(), detalle: { resultados: res } }).eq('id', fila.id)
+  else await supabaseAdmin.from('fin_sync_log').insert({ ok, detalle: { resultados: res } })
   return NextResponse.json({ ok, resultados: res })
 }

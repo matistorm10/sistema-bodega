@@ -1168,7 +1168,7 @@ function ConexionKame() {
   return (
     <div style={card}>
       <div style={{ background: ultSync && !ultSync.ok ? '#fef3f2' : '#f0fdf4', borderRadius: 10, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>
-        <b>Sincronización automática</b> (cada madrugada: Kame y BUK del mes actual y el anterior, más cuentas por cobrar). {ultSync === undefined ? 'Cargando…' : ultSync === null ? 'Aún no se ha ejecutado; la primera corrida es esta madrugada.' : <>Última: {new Date(ultSync.ejecutado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago' })} · {ultSync.ok ? '✓ todo bien' : '⚠ con errores'}
+        <b>Sincronización automática</b> (cada madrugada: Kame y BUK del mes actual y el anterior, más cuentas por cobrar). {ultSync === undefined ? 'Cargando…' : ultSync === null ? 'Aún no se ha ejecutado; la primera corrida es esta madrugada.' : <>Última: {new Date(ultSync.ejecutado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago' })} · {ultSync.detalle?.estado === 'en curso' ? '⚠ no alcanzó a terminar (o sigue en curso)' : ultSync.ok ? '✓ todo bien' : '⚠ con errores'}
           {!ultSync.ok && <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12 }}>{(ultSync.detalle?.resultados || []).filter((r: any) => !r.ok).map((r: any, i: number) => <li key={i}>{r.trabajo}: {r.error}</li>)}</ul>}</>}
       </div>
       <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Conexión con la API de Kame</h2>

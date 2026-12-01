@@ -1010,9 +1010,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
       <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>{mes ? `Mes ${mes}: presupuesto del mes vs costo del mes.` : 'Acumulado: presupuesto total vs costo a la fecha.'} Montos netos.</p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
         <Tarjeta t="Contrato vigente" v={'$' + $(contrato)} s={contrato > 0 ? `${I.contratos.length} contrato(s) y adicionales` : 'Regístralo en Ingresos'} />
-        <Tarjeta t="Facturado (Kame)" v={'$' + $(ventas)} s={contrato > 0 ? Math.round(ventas / contrato * 100) + '% del contrato' : ''} />
-        <Tarjeta t="EDP por cobrar" v={'$' + $(I.porFacturar + I.porAprobar)} s={`${'$' + $(I.porFacturar)} aprobados · ${'$' + $(I.porAprobar)} por aprobar`} />
-        {hayInterno && <Tarjeta t="Presupuesto cliente" v={'$' + $(pcliTot)} s={contrato > 0 && pcliTot > 0 ? 'Margen ' + ((contrato - pcliTot) / contrato * 100).toFixed(1) + '% · lo informado al cliente' : 'lo informado al cliente'} />}
+        <Tarjeta t="Facturado (Kame)" v={'$' + $(ventas)} s={contrato > 0 ? Math.round(ventas / contrato * 100) + '% del contrato' : ''} color={'#f79009'} />
         <Tarjeta t={hayInterno ? 'Presupuesto interno' : 'Presupuesto de costos'} v={'$' + $(pptoTot)} s={contrato > 0 && pptoTot > 0 ? 'Margen presup. ' + ((contrato - pptoTot) / contrato * 100).toFixed(1) + '%' : ''} />
         <Tarjeta t="Costo real" v={'$' + $(realTot)} s={pptoTot > 0 ? Math.round(realTot / pptoTot * 100) + '% del presupuesto' + (hayInterno ? ' interno' : '') : ''} />
         <Tarjeta t="Margen a la fecha" v={'$' + $(ventas - realTot)} s={ventas > 0 ? ((ventas - realTot) / ventas * 100).toFixed(1) + '% de lo facturado' : ''} color={ventas - realTot < 0 ? '#b42318' : undefined} />

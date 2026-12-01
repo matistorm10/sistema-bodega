@@ -285,7 +285,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   const [vTipo, setVTipo] = useState<'base' | 'adicional'>('base'); const [vDesc, setVDesc] = useState(''); const [vContratoId, setVContratoId] = useState(''); const [draft, setDraft] = useState<Record<string, string>>({})
   const [contratos, setContratos] = useState<any[]>([]); const [editId, setEditId] = useState<string | null>(null); const [abSub, setAbSub] = useState(false); const [abPer, setAbPer] = useState(false)
   const [msg, setMsg] = useState(''); const [guardando, setGuardando] = useState(false)
-  const [abInt, setAbInt] = useState<Record<string, boolean>>({}); const [intDraft, setIntDraft] = useState<Record<string, string>>({})
+  const [abInt, setAbInt] = useState<Record<string, boolean>>({}); const [intDraft, setIntDraft] = useState<Record<string, string>>({}); const [intItems, setIntItems] = useState<any[]>([])
   const unidad = unidades.find(u => u.id === uid)
   useEffect(() => { setDraft({}); setMsg(''); setEditId(null); setVDesc(''); setVContratoId('') }, [uid])
   const meses = useMemo(() => rangoMeses(unidad?.presupuesto_desde, unidad?.presupuesto_hasta), [unidad])
@@ -306,6 +306,9 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
     setPartidas(p.data || []); setVersiones(v.data || []); setContratos(ct.data || [])
     const ids = (v.data || []).map(x => x.id)
     if (ids.length) { const { data } = await supabase.from('fin_version_items').select('*').in('version_id', ids).limit(20000); setItems(data || []) } else setItems([])
+    const pids = (p.data || []).map((x: any) => x.id)
+    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
+    setIntDraft({})
   }, [uid])
   useEffect(() => { cargar() }, [cargar])
 
@@ -314,7 +317,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   const contrato = contratos.reduce((a, c) => a + Number(c.monto), 0)
   const totPres = items.reduce((a, i) => a + Number(i.delta), 0)
   const sinMes = items.filter(i => !meses.includes(i.mes)).reduce((a, i) => a + Number(i.delta), 0)
-  const totInterno = partidas.reduce((a, p) => a + (p.ppto_interno != null ? Number(p.ppto_interno) : items.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.delta), 0)), 0)
+  const totInterno = partidas.reduce((a, p) => a + (intItems.some(i => i.partida_id === p.id) ? intItems.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.monto), 0) : items.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.delta), 0)), 0)
 
   const guardarPeriodo = async (campo: 'presupuesto_desde' | 'presupuesto_hasta', valor: string) => { await supabase.from('fin_unidades').update({ [campo]: valor || null }).eq('id', uid); recargar() }
   const agregarPartidas = async () => {
@@ -362,13 +365,17 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   }
   const borrarVersion = async (v: any) => { if (!confirm(`¿Borrar la versión #${v.numero} («${v.descripcion}»)? Se quitan sus montos del presupuesto.`)) return; await supabase.from('fin_versiones').delete().eq('id', v.id); cargar(); recargar() }
 
+  const intMap = useMemo(() => { const m: Record<string, number> = {}; intItems.forEach(i => { m[i.partida_id + '|' + i.mes] = (m[i.partida_id + '|' + i.mes] || 0) + Number(i.monto) }); return m }, [intItems])
+  const tieneInt = (p: any) => intItems.some(i => i.partida_id === p.id)
+  const intVal = (p: any, m: string) => intDraft[p.id + '|' + m] ?? (intMap[p.id + '|' + m] ? String(Math.round(intMap[p.id + '|' + m])) : '')
   const guardarInterno = async (p: any) => {
-    const t = intDraft[p.id]; if (t === undefined) return
-    const nuevo = t === '' ? null : Number(t); if ((nuevo ?? null) === (p.ppto_interno == null ? null : Number(p.ppto_interno))) return
-    const { error } = await supabase.from('fin_partidas').update({ ppto_interno: nuevo }).eq('id', p.id)
-    if (error) { setMsg('No se pudo guardar el presupuesto interno: ' + error.message); return }
-    setMsg(nuevo == null ? `Presupuesto interno de «${p.nombre}» quitado (vuelve a usarse el del cliente).` : `Presupuesto interno de «${p.nombre}» guardado.`); cargar(); recargar()
+    const filas = meses.map(m => ({ partida_id: p.id, mes: m, monto: Number(intVal(p, m)) || 0 })).filter(f => f.monto !== 0)
+    const { error: e1 } = await supabase.from('fin_ppto_interno').delete().eq('partida_id', p.id)
+    if (e1) { setMsg('No se pudo guardar el presupuesto interno: ' + e1.message); return }
+    if (filas.length) { const { error } = await supabase.from('fin_ppto_interno').insert(filas); if (error) { setMsg('No se pudo guardar el presupuesto interno: ' + error.message); return } }
+    setMsg(filas.length ? `Presupuesto interno de «${p.nombre}» guardado.` : `Presupuesto interno de «${p.nombre}» quitado (vuelve a usarse el del cliente).`); cargar(); recargar()
   }
+  const copiarClienteAInterno = (p: any) => setIntDraft(d => ({ ...d, ...Object.fromEntries(meses.map(m => [p.id + '|' + m, pres[p.id + '|' + m] ? String(Math.round(pres[p.id + '|' + m])) : ''])) }))
   const dispo = catalogo.filter(c => !partidas.some(p => p.catalogo_id === c.id))
   const celda: React.CSSProperties = { ...td, padding: '4px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12 }
   const cabCuenta: React.CSSProperties = { ...td, background: '#f2f4f7', fontWeight: 600, whiteSpace: 'nowrap' }
@@ -377,7 +384,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
     <>
       <div style={card}>
         {!unidad && <span style={{ fontSize: 13, color: '#667085' }}>Elige un centro de costo arriba para trabajar su presupuesto.</span>}
-        {unidad && <span style={{ fontSize: 13 }}><b>{unidad.nombre}</b> · Contrato vigente (ver pestaña Ingresos): <b>${$(contrato)}</b> · Presupuesto cliente: <b>${$(totPres)}</b>{contrato > 0 && totPres > 0 && <> · Margen presupuestado: <b>{(((contrato - totPres) / contrato) * 100).toFixed(1)}%</b></>}{partidas.some(p => p.ppto_interno != null) && <> · Presupuesto interno: <b>${$(totInterno)}</b>{contrato > 0 && <> · Margen interno: <b>{(((contrato - totInterno) / contrato) * 100).toFixed(1)}%</b></>}</>}</span>}
+        {unidad && <span style={{ fontSize: 13 }}><b>{unidad.nombre}</b> · Contrato vigente (ver pestaña Ingresos): <b>${$(contrato)}</b> · Presupuesto cliente: <b>${$(totPres)}</b>{contrato > 0 && totPres > 0 && <> · Margen presupuestado: <b>{(((contrato - totPres) / contrato) * 100).toFixed(1)}%</b></>}{intItems.length > 0 && <> · Presupuesto interno: <b>${$(totInterno)}</b>{contrato > 0 && <> · Margen interno: <b>{(((contrato - totInterno) / contrato) * 100).toFixed(1)}%</b></>}</>}</span>}
         {msg && <p style={{ fontSize: 12, margin: '8px 0 0', color: /^(No|Ya|Escribe|Elige)/.test(msg) ? '#b42318' : '#067647' }}>{msg}</p>}
       </div>
 
@@ -415,7 +422,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
 
           <div style={card}>
             <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Presupuesto cliente vigente (base + adicionales)</h2>
-            <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Lo informado al cliente. <b>Pincha una subpartida</b> para anotar su <b>presupuesto interno</b> (lo que calculas gastar). El avance contra el costo real está en <b>Resultado por proyecto</b>, medido contra el interno.</p>
+            <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Lo informado al cliente. <b>Pincha una subpartida</b> para anotar su <b>presupuesto interno</b> mes a mes (lo que calculas gastar). El avance contra el costo real está en <b>Resultado por proyecto</b>, medido contra el interno.</p>
             <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse', width: '100%' }}>
               <thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
               <tbody>{grupos.flatMap(([c, ps]) => {
@@ -423,14 +430,14 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
                 return [
                   <tr key={c}><td style={cabCuenta}>{c} · {nomCuenta(cuentas, c)}</td>{meses.map(m => <td key={m} style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{(() => { const v = ps.reduce((a, p) => a + (pres[p.id + '|' + m] || 0), 0); return v ? $(v) : '·' })()}</td>)}<td style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{$(ps.reduce((a, p) => a + tp(p), 0))}</td></tr>,
                   ...ps.flatMap(p => {
-                    const abierto = !!abInt[p.id]; const cli = tp(p); const interno = p.ppto_interno == null ? null : Number(p.ppto_interno)
+                    const abierto = !!abInt[p.id]; const cli = tp(p); const interno = tieneInt(p) ? meses.reduce((a, m) => a + (intMap[p.id + '|' + m] || 0), 0) : null
+                    const totDraft = meses.reduce((a, m) => a + (Number(intVal(p, m)) || 0), 0)
                     return [
                       <tr key={p.id} onClick={() => setAbInt(a => ({ ...a, [p.id]: !a[p.id] }))} style={{ cursor: 'pointer' }} title="Pincha para ver / anotar el presupuesto interno"><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}><span style={{ color: '#98a2b3' }}>{abierto ? '▾' : '▸'} </span>{p.nombre}{interno != null && <span style={{ fontSize: 11, background: '#e0f2fe', color: '#075985', borderRadius: 99, padding: '1px 7px', marginLeft: 6 }}>interno ${$(interno)}</span>}</td>{meses.map(m => <td key={m} style={celda}>{pres[p.id + '|' + m] ? $(pres[p.id + '|' + m]) : '·'}</td>)}<td style={celda}>{$(cli)}</td></tr>,
                       ...(abierto ? [<tr key={p.id + ':int'} style={{ background: '#f0f9ff' }}>
-                        <td style={{ ...td, paddingLeft: 40, whiteSpace: 'nowrap', fontWeight: 600 }}>Presupuesto interno</td>
-                        <td style={{ ...td, fontSize: 12, color: '#475467' }} colSpan={meses.length || 1}>{interno != null && cli > 0 ? <>Holgura frente al cliente: <b style={{ color: cli - interno < 0 ? '#b42318' : '#067647' }}>${$(cli - interno)}</b> ({((cli - interno) / cli * 100).toFixed(1)}%)</> : 'Lo que internamente calculas gastar en esta subpartida (total del proyecto). Vacío = se usa el del cliente.'}</td>
-                        <td style={{ ...td, padding: 3 }} onClick={e => e.stopPropagation()}><MontoInput value={intDraft[p.id] ?? (interno == null ? '' : String(Math.round(interno)))} onChange={v => setIntDraft(d => ({ ...d, [p.id]: v }))} placeholder="sin interno" style={{ ...inp, width: 120, padding: '5px 6px', textAlign: 'right' }} />
-                          <button onClick={() => guardarInterno(p)} style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginLeft: 4 }}>Guardar</button></td></tr>] : []),
+                        <td style={{ ...td, paddingLeft: 40, whiteSpace: 'nowrap', fontWeight: 600 }} onClick={e => e.stopPropagation()}>Presupuesto interno<div style={{ fontWeight: 400, fontSize: 11, color: '#475467' }}>{totDraft > 0 && cli > 0 ? <>Holgura vs cliente: <b style={{ color: cli - totDraft < 0 ? '#b42318' : '#067647' }}>${$(cli - totDraft)}</b> ({((cli - totDraft) / cli * 100).toFixed(1)}%)</> : 'Vacío = se usa el del cliente'}</div></td>
+                        {meses.map(m => <td key={m} style={{ ...td, padding: 3 }}><MontoInput value={intVal(p, m)} onChange={v => setIntDraft(d => ({ ...d, [p.id + '|' + m]: v }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
+                        <td style={{ ...celda, whiteSpace: 'nowrap' }}>{$(totDraft)}<div><button onClick={() => guardarInterno(p)} style={{ ...btn(true), padding: '3px 10px', fontSize: 12, marginTop: 4 }}>Guardar</button> <button onClick={() => copiarClienteAInterno(p)} style={{ ...btn(false), padding: '3px 8px', fontSize: 12, marginTop: 4 }} title="Rellena los meses con lo del cliente para corregir desde ahí">Copiar cliente</button></div></td></tr>] : []),
                     ]
                   }),
                 ]
@@ -770,7 +777,7 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
 // Dashboard de un proyecto: cuenta contable → subpartidas → proveedores → documentos, con asignación y reasignación de costos
 function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: string, asiU: any[], remU: any[] }) {
   const I = useIngresos(unidad.id)
-  const [partidas, setPartidas] = useState<any[]>([]); const [items, setItems] = useState<any[]>([]); const [asigs, setAsigs] = useState<any[]>([]); const [cuentas, setCuentas] = useState<Record<string, string>>({}); const [mapaGrupo, setMapaGrupo] = useState<Record<string, string>>({})
+  const [partidas, setPartidas] = useState<any[]>([]); const [items, setItems] = useState<any[]>([]); const [intItems, setIntItems] = useState<any[]>([]); const [asigs, setAsigs] = useState<any[]>([]); const [cuentas, setCuentas] = useState<Record<string, string>>({}); const [mapaGrupo, setMapaGrupo] = useState<Record<string, string>>({})
   const [abiertos, setAbiertos] = useState<Record<string, boolean>>({}); const [sel, setSel] = useState<Record<string, string>>({}); const [monto, setMonto] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState(''); const [ocupado, setOcupado] = useState(false)
   const [docVer, setDocVer] = useState<any>(null)
@@ -812,6 +819,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     const vids = (v.data || []).map(x => x.id)
     if (vids.length) { const { data } = await supabase.from('fin_version_items').select('partida_id,mes,delta').in('version_id', vids).limit(20000); setItems(data || []) } else setItems([])
     const pids = ps.map(x => x.id)
+    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
     if (pids.length) { const { data } = await supabase.from('fin_asignaciones').select('*').in('partida_id', pids).limit(20000); setAsigs(data || []) } else setAsigs([])
   }, [unidad.id])
   useEffect(() => { cargar() }, [cargar])
@@ -826,9 +834,10 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
 
   const esClave = (p: any) => items.some(i => i.partida_id === p.id && Number(i.delta) !== 0)   // con presupuesto = se vigila; sin presupuesto = solo costo
   const pptoCliDe = (p: any) => items.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.delta), 0)
-  // Presupuesto interno por subpartida (total del proyecto); en vista mensual se reparte como el del cliente. Sin interno = se usa el del cliente.
-  const hayInterno = partidas.some(p => p.ppto_interno != null)
-  const pptoDe = (p: any) => { if (p.ppto_interno == null) return pptoCliDe(p); if (!mes) return Number(p.ppto_interno); const tot = items.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.delta), 0); return tot ? Number(p.ppto_interno) * pptoCliDe(p) / tot : 0 }
+  // Presupuesto interno por subpartida y mes. Subpartida sin interno = se usa el del cliente.
+  const hayInterno = intItems.length > 0
+  const tieneInt = (p: any) => intItems.some(i => i.partida_id === p.id)
+  const pptoDe = (p: any) => tieneInt(p) ? intItems.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.monto), 0) : pptoCliDe(p)
   const asigDe = (p: any) => asigs.filter(x => x.partida_id === p.id && asiMap.has(Number(x.kame_id)) && inMes(asiMap.get(Number(x.kame_id)).fecha))
   const realDe = (p: any) => p.catalogo?.fuente === 'remuneraciones' ? remU.filter(r => !mes || r.periodo === mes).reduce((t, r) => t + Number(r.costo_empresa), 0) : asigDe(p).reduce((t, x) => t + Number(x.monto), 0)
 

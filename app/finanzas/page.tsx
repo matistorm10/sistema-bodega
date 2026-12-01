@@ -750,7 +750,7 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
     return { total, asignado, pendiente: total - asignado }
   }, [costosK, asig])
   const calidad = useMemo(() => {
-    const sinProv = costosK.filter(a => !a.doc_rut)
+    const sinProv = costosK.filter(a => !a.doc_rut && a.doc_tipo)   // con documento pero sin RUT (los asientos manuales se cuentan aparte, una sola vez)
     const manuales = costosK.filter(a => !a.doc_tipo)
     const g = new Map<string, any[]>(); costosK.filter(a => a.doc_tipo && a.doc_folio).forEach(a => { const k = [a.doc_rut, a.doc_tipo, a.doc_folio, a.cuenta, Math.round(Number(a.debe) - Number(a.haber))].join('|'); g.set(k, [...(g.get(k) || []), a]) })
     const dup = [...g.values()].filter(x => x.length > 1)

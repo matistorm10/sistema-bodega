@@ -279,18 +279,14 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   const [catalogo, setCatalogo] = useState<any[]>([])
   const [cuentas, setCuentas] = useState<Record<string, string>>({})
   const [partidas, setPartidas] = useState<any[]>([])
-  const [versionesAll, setVersionesAll] = useState<any[]>([])
-  const [itemsAll, setItemsAll] = useState<any[]>([])
-  const [esc, setEsc] = useState<'cliente' | 'interno'>('cliente')   // qué presupuesto se ve / edita
-  const versiones = useMemo(() => versionesAll.filter(v => (v.escenario || 'cliente') === esc), [versionesAll, esc])
-  const items = useMemo(() => { const ids = new Set(versiones.map(v => v.id)); return itemsAll.filter(i => ids.has(i.version_id)) }, [versiones, itemsAll])
-  const totalesEsc = useMemo(() => { const e: Record<string, number> = { cliente: 0, interno: 0 }; const mapa = new Map(versionesAll.map(v => [v.id, v.escenario || 'cliente'])); itemsAll.forEach(i => { const k = mapa.get(i.version_id) || 'cliente'; e[k] += Number(i.delta) }); return e }, [versionesAll, itemsAll])
+  const [versiones, setVersiones] = useState<any[]>([])
+  const [items, setItems] = useState<any[]>([])
   const [elegidas, setElegidas] = useState<Record<string, boolean>>({})
   const [vTipo, setVTipo] = useState<'base' | 'adicional'>('base'); const [vDesc, setVDesc] = useState(''); const [vContratoId, setVContratoId] = useState(''); const [draft, setDraft] = useState<Record<string, string>>({})
   const [contratos, setContratos] = useState<any[]>([]); const [editId, setEditId] = useState<string | null>(null); const [abSub, setAbSub] = useState(false); const [abPer, setAbPer] = useState(false)
   const [msg, setMsg] = useState(''); const [guardando, setGuardando] = useState(false)
   const unidad = unidades.find(u => u.id === uid)
-  useEffect(() => { setDraft({}); setMsg(''); setEditId(null); setVDesc(''); setVContratoId('') }, [uid, esc])
+  useEffect(() => { setDraft({}); setMsg(''); setEditId(null); setVDesc(''); setVContratoId('') }, [uid])
   const meses = useMemo(() => rangoMeses(unidad?.presupuesto_desde, unidad?.presupuesto_hasta), [unidad])
 
   const cargarCatalogo = useCallback(async () => {
@@ -306,9 +302,9 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
       supabase.from('fin_versiones').select('*').eq('unidad_id', uid).order('numero'),
       supabase.from('fin_contratos').select('*').eq('unidad_id', uid).order('creado_en'),
     ])
-    setPartidas(p.data || []); setVersionesAll(v.data || []); setContratos(ct.data || [])
+    setPartidas(p.data || []); setVersiones(v.data || []); setContratos(ct.data || [])
     const ids = (v.data || []).map(x => x.id)
-    if (ids.length) { const { data } = await supabase.from('fin_version_items').select('*').in('version_id', ids).limit(20000); setItemsAll(data || []) } else setItemsAll([])
+    if (ids.length) { const { data } = await supabase.from('fin_version_items').select('*').in('version_id', ids).limit(20000); setItems(data || []) } else setItems([])
   }, [uid])
   useEffect(() => { cargar() }, [cargar])
 
@@ -350,33 +346,20 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
       const { error: eD } = await supabase.from('fin_version_items').delete().eq('version_id', editId)
       if (eD) { setMsg('No se pudieron reemplazar los montos: ' + eD.message); setGuardando(false); return }
     } else {
-      const numero = Math.max(0, ...versionesAll.map(v => Number(v.numero) || 0)) + 1
-      const { data: v, error } = await supabase.from('fin_versiones').insert({ unidad_id: uid, numero, tipo: vTipo, descripcion: desc, delta_contrato: 0, escenario: esc }).select('id').single()
+      const numero = (versiones[versiones.length - 1]?.numero || 0) + 1
+      const { data: v, error } = await supabase.from('fin_versiones').insert({ unidad_id: uid, numero, tipo: vTipo, descripcion: desc, delta_contrato: 0 }).select('id').single()
       if (error || !v) { setMsg('No se pudo guardar: ' + error?.message); setGuardando(false); return }
       versionId = v.id
     }
     const rows = celdas.map(([k, x]) => { const [partida_id, mes] = k.split('|'); return { version_id: versionId, partida_id, mes, delta: Number(x) } })
     const { error: e2 } = await supabase.from('fin_version_items').insert(rows); if (e2) { setMsg('No se pudieron guardar los montos: ' + e2.message); setGuardando(false); return }
     // Vínculo con el adicional de contrato (se crea en la pestaña Ingresos)
-    if (esc === 'cliente') await supabase.from('fin_contratos').update({ version_id: null }).eq('version_id', versionId)
-    if (esc === 'cliente' && vTipo === 'adicional' && vContratoId) await supabase.from('fin_contratos').update({ version_id: versionId }).eq('id', vContratoId)
+    await supabase.from('fin_contratos').update({ version_id: null }).eq('version_id', versionId)
+    if (vTipo === 'adicional' && vContratoId) await supabase.from('fin_contratos').update({ version_id: versionId }).eq('id', vContratoId)
     limpiarEdicion(); setMsg(editId ? 'Versión actualizada.' : 'Versión guardada.'); setGuardando(false); cargar(); recargar()
   }
   const borrarVersion = async (v: any) => { if (!confirm(`¿Borrar la versión #${v.numero} («${v.descripcion}»)? Se quitan sus montos del presupuesto.`)) return; await supabase.from('fin_versiones').delete().eq('id', v.id); cargar(); recargar() }
 
-  const copiarAInterno = async () => {
-    const orig = versionesAll.filter(v => (v.escenario || 'cliente') === 'cliente'); if (!orig.length) return
-    if (!confirm('Se copia todo el presupuesto del cliente (base y adicionales) como punto de partida del presupuesto interno. Después corriges las subpartidas donde internamente calculas distinto. ¿Copiar?')) return
-    setGuardando(true); let n = Math.max(0, ...versionesAll.map(v => Number(v.numero) || 0))
-    for (const o of orig) {
-      n++
-      const { data: v, error } = await supabase.from('fin_versiones').insert({ unidad_id: uid, numero: n, tipo: o.tipo, descripcion: o.descripcion, delta_contrato: 0, escenario: 'interno' }).select('id').single()
-      if (error || !v) { setMsg('No se pudo copiar: ' + error?.message); setGuardando(false); return }
-      const rows = itemsAll.filter(i => i.version_id === o.id).map(i => ({ version_id: v.id, partida_id: i.partida_id, mes: i.mes, delta: i.delta }))
-      if (rows.length) { const { error: e2 } = await supabase.from('fin_version_items').insert(rows); if (e2) { setMsg('No se pudieron copiar los montos: ' + e2.message); setGuardando(false); return } }
-    }
-    setGuardando(false); setMsg('Presupuesto del cliente copiado al interno. Pincha una versión del historial para corregir sus montos.'); cargar(); recargar()
-  }
   const dispo = catalogo.filter(c => !partidas.some(p => p.catalogo_id === c.id))
   const celda: React.CSSProperties = { ...td, padding: '4px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12 }
   const cabCuenta: React.CSSProperties = { ...td, background: '#f2f4f7', fontWeight: 600, whiteSpace: 'nowrap' }
@@ -385,14 +368,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
     <>
       <div style={card}>
         {!unidad && <span style={{ fontSize: 13, color: '#667085' }}>Elige un centro de costo arriba para trabajar su presupuesto.</span>}
-        {unidad && <>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
-            {(['cliente', 'interno'] as const).map(e => <button key={e} onClick={() => setEsc(e)} style={{ ...btn(esc === e), padding: '5px 14px' }}>{e === 'cliente' ? 'Presupuesto cliente' : 'Presupuesto interno'}</button>)}
-          </div>
-          <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>{esc === 'cliente' ? 'Lo que se le informó al cliente (itemizado). Es la referencia informativa.' : 'Lo que internamente calculas gastar. Es contra lo que se mide el costo real en Resultado. Si no lo cargas, Resultado usa el del cliente.'}</p>
-          <span style={{ fontSize: 13 }}><b>{unidad.nombre}</b> · Contrato vigente (ver pestaña Ingresos): <b>${$(contrato)}</b> · Presupuesto {esc}: <b>${$(totPres)}</b>{contrato > 0 && totPres > 0 && <> · Margen presupuestado ({esc}): <b>{(((contrato - totPres) / contrato) * 100).toFixed(1)}%</b></>}{totalesEsc.interno > 0 && totalesEsc.cliente > 0 && <> · Holgura interna vs cliente: <b>${$(totalesEsc.cliente - totalesEsc.interno)}</b></>}</span>
-          {esc === 'interno' && versiones.length === 0 && totalesEsc.cliente > 0 && <div style={{ marginTop: 8 }}><button onClick={copiarAInterno} disabled={guardando} style={btn(true, guardando)}>Copiar el presupuesto del cliente como punto de partida</button></div>}
-        </>}
+        {unidad && <span style={{ fontSize: 13 }}><b>{unidad.nombre}</b> · Contrato vigente (ver pestaña Ingresos): <b>${$(contrato)}</b> · Presupuesto de costos: <b>${$(totPres)}</b>{contrato > 0 && totPres > 0 && <> · Margen presupuestado: <b>{(((contrato - totPres) / contrato) * 100).toFixed(1)}%</b></>}</span>}
         {msg && <p style={{ fontSize: 12, margin: '8px 0 0', color: /^(No|Ya|Escribe|Elige)/.test(msg) ? '#b42318' : '#067647' }}>{msg}</p>}
       </div>
 
@@ -408,12 +384,12 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
 
         {partidas.length > 0 && meses.length > 0 && <>
           <div style={{ ...card, border: editId ? '2px solid #f79009' : undefined }} id="grilla-ppto">
-            <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>{editId ? `Editando la versión #${versiones.find(v => v.id === editId)?.numero ?? ''}` : `Ingresar presupuesto ${esc} por mes`}</h2>
+            <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>{editId ? `Editando la versión #${versiones.find(v => v.id === editId)?.numero ?? ''}` : 'Ingresar presupuesto por mes'}</h2>
             <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>{editId ? 'Corrige los montos y guarda: esta versión se reemplaza (no se crea otra). ' : ''}Esta grilla es solo de <b>costos</b>: escribe el costo neto de cada subpartida en cada mes; la cuenta suma sola. Guarda primero el <b>presupuesto base</b>. Si hay un adicional, guarda una versión <b>adicional</b> con su costo por subpartida y mes.</p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
               <select value={vTipo} onChange={e => setVTipo(e.target.value as any)} style={inp}><option value="base">Presupuesto base</option><option value="adicional">Adicional (costos)</option></select>
               <input value={vDesc} onChange={e => setVDesc(e.target.value)} placeholder="Descripción (ej. Adicional fierro)" style={{ ...inp, width: 280 }} />
-              {esc === 'cliente' && vTipo === 'adicional' && <select value={vContratoId} onChange={e => { setVContratoId(e.target.value); const c = contratos.find(x => x.id === e.target.value); if (c && !vDesc) setVDesc(c.descripcion) }} style={{ ...inp, maxWidth: 320 }}><option value="">Vincular a un adicional ya registrado (opcional)…</option>{contratos.filter(c => c.tipo === 'adicional' && (!c.version_id || c.version_id === editId)).map(c => <option key={c.id} value={c.id}>{c.descripcion || 'Adicional'} · ${$(Number(c.monto))}</option>)}</select>}
+              {vTipo === 'adicional' && <select value={vContratoId} onChange={e => { setVContratoId(e.target.value); const c = contratos.find(x => x.id === e.target.value); if (c && !vDesc) setVDesc(c.descripcion) }} style={{ ...inp, maxWidth: 320 }}><option value="">Vincular a un adicional ya registrado (opcional)…</option>{contratos.filter(c => c.tipo === 'adicional' && (!c.version_id || c.version_id === editId)).map(c => <option key={c.id} value={c.id}>{c.descripcion || 'Adicional'} · ${$(Number(c.monto))}</option>)}</select>}
             </div>
             <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse' }}><thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
               <tbody>{grupos.flatMap(([c, ps]) => [
@@ -429,7 +405,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
           </div>
 
           <div style={card}>
-            <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Presupuesto {esc} vigente (base + adicionales)</h2>
+            <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Presupuesto vigente (base + adicionales)</h2>
             <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>El avance contra el costo real está en <b>Resultado por proyecto</b>.</p>
             <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse', width: '100%' }}>
               <thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
@@ -688,7 +664,7 @@ function Barra({ real, ppto }: { real: number, ppto: number }) {
     <span style={{ fontSize: 12, width: 52, textAlign: 'right', color: c, fontVariantNumeric: 'tabular-nums' }}>{ppto > 0 ? Math.round(pct) + '%' : (real > 0 ? 's/ppto' : '—')}</span>
   </div>
 }
-const COLS = 'minmax(240px,1fr) 190px 105px 105px 105px'
+const COLS = 'minmax(240px,1fr) 190px 105px 105px'
 
 function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], proyecto: string, setProyecto: (id: string) => void }) {
   const [mes, setMes] = useState('')
@@ -803,7 +779,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const cargar = useCallback(async () => {
     const [p, v, k, r, h, cg, nt] = await Promise.all([
       supabase.from('fin_partidas').select('*, catalogo:fin_catalogo_partidas(nombre,cuenta,fuente)').eq('unidad_id', unidad.id).order('orden'),
-      supabase.from('fin_versiones').select('id,escenario').eq('unidad_id', unidad.id),
+      supabase.from('fin_versiones').select('id').eq('unidad_id', unidad.id),
       cargarCuentas(),
       supabase.from('fin_reglas_proveedor').select('clave,catalogo_id'),
       supabase.from('fin_historial_proveedor').select('clave,catalogo_id,veces').limit(20000),
@@ -814,8 +790,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     const hh: Record<string, { catalogo_id: string, veces: number }[]> = {}; (h.data || []).forEach((x: any) => { (hh[x.clave] = hh[x.clave] || []).push({ catalogo_id: x.catalogo_id, veces: x.veces }) }); Object.values(hh).forEach(l => l.sort((a, b) => b.veces - a.veces)); setHist(hh)
     setReglas(Object.fromEntries((r.data || []).map((x: any) => [x.clave, x.catalogo_id])))
     const ps = p.data || []; setPartidas(ps); setCuentas(k.nombres); setMapaGrupo(k.mapa)
-    const vids = (v.data || []).map(x => x.id); const escDe = new Map((v.data || []).map((x: any) => [x.id, x.escenario || 'cliente']))
-    if (vids.length) { const { data } = await supabase.from('fin_version_items').select('version_id,partida_id,mes,delta').in('version_id', vids).limit(20000); setItems((data || []).map((i: any) => ({ ...i, escenario: escDe.get(i.version_id) || 'cliente' }))) } else setItems([])
+    const vids = (v.data || []).map(x => x.id)
+    if (vids.length) { const { data } = await supabase.from('fin_version_items').select('partida_id,mes,delta').in('version_id', vids).limit(20000); setItems(data || []) } else setItems([])
     const pids = ps.map(x => x.id)
     if (pids.length) { const { data } = await supabase.from('fin_asignaciones').select('*').in('partida_id', pids).limit(20000); setAsigs(data || []) } else setAsigs([])
   }, [unidad.id])
@@ -829,11 +805,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const porKame = useMemo(() => { const m = new Map<number, any[]>(); asigs.forEach(x => { const k = Number(x.kame_id); m.set(k, [...(m.get(k) || []), x]) }); return m }, [asigs])
   const pendiente = (a: any) => monto$(a) - (porKame.get(Number(a.kame_id)) || []).reduce((t, x) => t + Number(x.monto), 0)
 
-  const hayInterno = items.some(i => i.escenario === 'interno')
-  const esClave = (p: any) => items.some(i => i.partida_id === p.id && Number(i.delta) !== 0)   // con presupuesto (cliente o interno) = se vigila; sin presupuesto = solo costo
-  const pptoCliDe = (p: any) => items.filter(i => i.escenario === 'cliente' && i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.delta), 0)
-  // Presupuesto interno: contra él se mide el real. Si el proyecto no tiene interno cargado, se usa el del cliente.
-  const pptoDe = (p: any) => hayInterno ? items.filter(i => i.escenario === 'interno' && i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.delta), 0) : pptoCliDe(p)
+  const esClave = (p: any) => items.some(i => i.partida_id === p.id && Number(i.delta) !== 0)   // con presupuesto = se vigila; sin presupuesto = solo costo
+  const pptoDe = (p: any) => items.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.delta), 0)
   const asigDe = (p: any) => asigs.filter(x => x.partida_id === p.id && asiMap.has(Number(x.kame_id)) && inMes(asiMap.get(Number(x.kame_id)).fecha))
   const realDe = (p: any) => p.catalogo?.fuente === 'remuneraciones' ? remU.filter(r => !mes || r.periodo === mes).reduce((t, r) => t + Number(r.costo_empresa), 0) : asigDe(p).reduce((t, x) => t + Number(x.monto), 0)
 
@@ -846,15 +819,14 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     const ps = partidas.filter(p => p.catalogo?.cuenta === c && p.catalogo?.fuente !== 'remuneraciones')
     const lineas = costos.filter(a => grupoDe(a.cuenta) === c && inMes(a.fecha))
     const real = lineas.reduce((t, a) => t + monto$(a), 0)
-    const ppto = ps.reduce((t, p) => t + pptoDe(p), 0); const pcli = ps.reduce((t, p) => t + pptoCliDe(p), 0)
+    const ppto = ps.reduce((t, p) => t + pptoDe(p), 0)
     const pend = lineas.filter(a => Math.abs(pendiente(a)) > 0.5)
     const realClave = ps.filter(p => esClave(p)).reduce((t, p) => t + realDe(p), 0); const realOtras = ps.filter(p => !esClave(p)).reduce((t, p) => t + realDe(p), 0)
-    return { c, ps, lineas, real, ppto, pcli, realClave, realOtras, pend, pendTotal: pend.reduce((t, a) => t + pendiente(a), 0) }
-  }).filter(g => g.real || g.ppto || g.pcli || g.ps.length)
+    return { c, ps, lineas, real, ppto, realClave, realOtras, pend, pendTotal: pend.reduce((t, a) => t + pendiente(a), 0) }
+  }).filter(g => g.real || g.ppto || g.ps.length)
   const remReal = hayRem ? remU.filter(r => !mes || r.periodo === mes).reduce((t, r) => t + Number(r.costo_empresa), 0) : 0
-  const remPpto = partRem ? pptoDe(partRem) : 0; const remPcli = partRem ? pptoCliDe(partRem) : 0
+  const remPpto = partRem ? pptoDe(partRem) : 0
   const pptoTot = grupos.reduce((t, g) => t + g.ppto, 0) + remPpto
-  const pcliTot = grupos.reduce((t, g) => t + g.pcli, 0) + remPcli
   const remClave = !!partRem && esClave(partRem)
   const realClaveTot = grupos.reduce((t, g) => t + g.realClave, 0) + (remClave ? remReal : 0)
   const otrosTot = grupos.reduce((t, g) => t + g.realOtras, 0) + (partRem && !remClave ? remReal : 0)
@@ -942,13 +914,12 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const quitar = async (x: any) => { setOcupado(true); await supabase.from('fin_asignaciones').delete().eq('id', x.id); setMsg('Asignación quitada: el costo vuelve a «por asignar».'); await cargar(); setOcupado(false) }
 
   // ---- piezas de dibujo ----
-  const Fila = ({ nivel, k, nombre, real, ppto, pcli, extra, fuerte, barReal }: { nivel: number, k?: string, nombre: React.ReactNode, real: number, ppto: number | null, pcli?: number | null, extra?: React.ReactNode, fuerte?: boolean, barReal?: number }) => (
+  const Fila = ({ nivel, k, nombre, real, ppto, extra, fuerte, barReal }: { nivel: number, k?: string, nombre: React.ReactNode, real: number, ppto: number | null, extra?: React.ReactNode, fuerte?: boolean, barReal?: number }) => (
     <div onClick={k ? () => toggle(k) : undefined} style={{ display: 'grid', gridTemplateColumns: COLS, gap: 8, alignItems: 'center', padding: '6px 8px', paddingLeft: 8 + nivel * 22, borderBottom: '1px solid #f2f4f7', cursor: k ? 'pointer' : 'default', background: fuerte ? '#f2f4f7' : undefined, fontWeight: fuerte ? 600 : 400, fontSize: 13 }}>
       <div>{k && <span style={{ color: '#98a2b3' }}>{abiertos[k] ? '▾' : '▸'} </span>}{nombre}{extra}</div>
       {ppto == null ? <div /> : <Barra real={barReal ?? real} ppto={ppto} />}
       <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(real)}</div>
       <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#667085' }}>{ppto == null ? '' : $(ppto)}</div>
-      <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#98a2b3' }}>{pcli == null ? '' : $(pcli)}</div>
     </div>
   )
   const guardarNota = async (a: any) => {
@@ -1008,9 +979,8 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
         <Tarjeta t="Contrato vigente" v={'$' + $(contrato)} s={contrato > 0 ? `${I.contratos.length} contrato(s) y adicionales` : 'Regístralo en Ingresos'} />
         <Tarjeta t="Facturado (Kame)" v={'$' + $(ventas)} s={contrato > 0 ? Math.round(ventas / contrato * 100) + '% del contrato' : ''} />
         <Tarjeta t="EDP por cobrar" v={'$' + $(I.porFacturar + I.porAprobar)} s={`${'$' + $(I.porFacturar)} aprobados · ${'$' + $(I.porAprobar)} por aprobar`} />
-        {hayInterno && <Tarjeta t="Presupuesto cliente" v={'$' + $(pcliTot)} s={contrato > 0 && pcliTot > 0 ? 'Margen ' + ((contrato - pcliTot) / contrato * 100).toFixed(1) + '% · lo informado al cliente' : 'lo informado al cliente'} />}
-        <Tarjeta t={hayInterno ? 'Presupuesto interno' : 'Presupuesto de costos'} v={'$' + $(pptoTot)} s={contrato > 0 && pptoTot > 0 ? 'Margen presup. ' + ((contrato - pptoTot) / contrato * 100).toFixed(1) + '%' : ''} />
-        <Tarjeta t="Costo real" v={'$' + $(realTot)} s={pptoTot > 0 ? Math.round(realTot / pptoTot * 100) + '% del presupuesto' + (hayInterno ? ' interno' : '') : ''} />
+        <Tarjeta t="Presupuesto de costos" v={'$' + $(pptoTot)} s={contrato > 0 && pptoTot > 0 ? 'Margen presup. ' + ((contrato - pptoTot) / contrato * 100).toFixed(1) + '%' : ''} />
+        <Tarjeta t="Costo real" v={'$' + $(realTot)} s={pptoTot > 0 ? Math.round(realTot / pptoTot * 100) + '% del presupuesto' : ''} />
         <Tarjeta t="Margen a la fecha" v={'$' + $(ventas - realTot)} s={ventas > 0 ? ((ventas - realTot) / ventas * 100).toFixed(1) + '% de lo facturado' : ''} color={ventas - realTot < 0 ? '#b42318' : undefined} />
       </div>
 
@@ -1044,10 +1014,10 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
       {msg && <p style={{ fontSize: 12, margin: '0 0 8px', color: /^(No|El|Elige)/.test(msg) ? '#b42318' : '#067647' }}>{msg}</p>}
       {partidas.length === 0 && <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Este proyecto aún no tiene subpartidas ni presupuesto: defínelos en la pestaña Presupuesto. Mientras tanto ves el costo por cuenta contable.</p>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: COLS, gap: 8, padding: '4px 8px', fontSize: 11, color: '#667085', fontWeight: 600, borderBottom: '1px solid #eaecf0' }}><div>Cuenta / subpartida</div><div>Avance</div><div style={{ textAlign: 'right' }}>Real</div><div style={{ textAlign: 'right' }}>{hayInterno ? 'Ppto. interno' : 'Presupuesto'}</div><div style={{ textAlign: 'right' }}>{hayInterno ? 'Ppto. cliente' : ''}</div></div>
+      <div style={{ display: 'grid', gridTemplateColumns: COLS, gap: 8, padding: '4px 8px', fontSize: 11, color: '#667085', fontWeight: 600, borderBottom: '1px solid #eaecf0' }}><div>Cuenta / subpartida</div><div>Avance</div><div style={{ textAlign: 'right' }}>Real</div><div style={{ textAlign: 'right' }}>Presupuesto</div></div>
       <div style={{ opacity: ocupado ? 0.6 : 1 }}>
         {grupos.map(g => <div key={g.c}>
-          <Fila nivel={0} k={'c:' + g.c} fuerte nombre={<>{g.c} · {nomCuenta(cuentas, g.c)}</>} extra={<>{g.realOtras > 0.5 && <span style={{ color: '#667085', fontWeight: 400, fontSize: 12 }}> · incluye ${$(g.realOtras)} solo costo</span>}{g.pend.length > 0 && <span style={{ color: '#92400e', fontWeight: 400, fontSize: 12 }}> · {g.pend.length} por asignar</span>}</>} real={g.real} ppto={g.ppto} pcli={hayInterno ? g.pcli : null} barReal={g.realClave} />
+          <Fila nivel={0} k={'c:' + g.c} fuerte nombre={<>{g.c} · {nomCuenta(cuentas, g.c)}</>} extra={<>{g.realOtras > 0.5 && <span style={{ color: '#667085', fontWeight: 400, fontSize: 12 }}> · incluye ${$(g.realOtras)} solo costo</span>}{g.pend.length > 0 && <span style={{ color: '#92400e', fontWeight: 400, fontSize: 12 }}> · {g.pend.length} por asignar</span>}</>} real={g.real} ppto={g.ppto} barReal={g.realClave} />
           {abiertos['c:' + g.c] && <>
             {[...g.ps].sort((a, b) => Number(!esClave(a)) - Number(!esClave(b))).map(p => {
               const dp = asigDe(p); const pk = 'p:' + p.id; const clave = esClave(p)
@@ -1101,7 +1071,7 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           </>}
         </div>)}
         {hayRem && <div>
-          <Fila nivel={0} k="c:rem" fuerte nombre={<>{CUENTA_REM} · {nomCuenta(cuentas, CUENTA_REM)}</>} real={remReal} ppto={remPpto} pcli={hayInterno ? remPcli : null} barReal={remClave ? remReal : 0} />
+          <Fila nivel={0} k="c:rem" fuerte nombre={<>{CUENTA_REM} · {nomCuenta(cuentas, CUENTA_REM)}</>} real={remReal} ppto={remPpto} barReal={remClave ? remReal : 0} />
           {abiertos['c:rem'] && (() => {
             const m: Record<string, { n: string, cargo: string, v: number }> = {}
             remU.filter(r => !mes || r.periodo === mes).forEach(r => { m[r.rut] = m[r.rut] || { n: r.nombre, cargo: r.cargo, v: 0 }; m[r.rut].v += Number(r.costo_empresa) })
@@ -1109,27 +1079,26 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
           })()}
         </div>}
         {otrosTot > 0.5 && <div style={{ padding: '4px 8px', fontSize: 12, color: '#667085' }}>De lo real, <b>${$(otrosTot)}</b> son subpartidas «solo costo» (fuera de presupuesto): suman al total pero no cuentan en la barra.</div>}
-        <Fila nivel={0} fuerte nombre="TOTAL COSTOS: real vs proyectado" real={realTot} ppto={pptoTot} pcli={hayInterno ? pcliTot : null} barReal={realClaveTot} />
+        <Fila nivel={0} fuerte nombre="TOTAL COSTOS: real vs proyectado" real={realTot} ppto={pptoTot} barReal={realClaveTot} />
       </div>
 
       {(() => {
         const costoFinal = realTot + Math.max(0, pptoTot - realTot)   // lo ya gastado + lo que falta del presupuesto (si hay sobregasto, es lo gastado)
-        const fila = (n: string, a: number | null, b: number, pct: boolean, realMenosPpto = false, cli: number | null | undefined = undefined) => {
+        const fila = (n: string, a: number | null, b: number, pct: boolean, realMenosPpto = false) => {
           const dif = a == null ? null : realMenosPpto ? b - a : a - b
-          const fmt = (v: number | null | undefined) => v == null ? '—' : pct ? v.toFixed(1) + '%' : $(v)
-          return <tr key={n}><td style={td}>{n}</td>{hayInterno && <td style={{ ...der, color: '#98a2b3' }}>{fmt(cli)}</td>}<td style={der}>{a == null ? '—' : pct ? a.toFixed(1) + '%' : $(a)}</td><td style={der}>{pct ? b.toFixed(1) + '%' : $(b)}</td><td style={{ ...der, color: dif == null ? undefined : dif < 0 ? '#b42318' : '#067647' }}>{dif == null ? '' : pct ? (dif >= 0 ? '+' : '') + dif.toFixed(1) + ' pts' : (dif >= 0 ? '+' : '') + $(dif)}</td></tr>
+          return <tr key={n}><td style={td}>{n}</td><td style={der}>{a == null ? '—' : pct ? a.toFixed(1) + '%' : $(a)}</td><td style={der}>{pct ? b.toFixed(1) + '%' : $(b)}</td><td style={{ ...der, color: dif == null ? undefined : dif < 0 ? '#b42318' : '#067647' }}>{dif == null ? '' : pct ? (dif >= 0 ? '+' : '') + dif.toFixed(1) + ' pts' : (dif >= 0 ? '+' : '') + $(dif)}</td></tr>
         }
-        const mp = contrato - pptoTot, mr = ventas - realTot, mpc = contrato - pcliTot
+        const mp = contrato - pptoTot, mr = ventas - realTot
         return <div style={{ marginTop: 16 }}>
           <h3 style={{ fontSize: 14, margin: '0 0 6px' }}>Márgenes: presupuestado vs real{mes ? ` (${mes})` : ''}</h3>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th} />{hayInterno && <th style={{ ...th, textAlign: 'right' }}>Ppto. cliente</th>}<th style={{ ...th, textAlign: 'right' }}>{hayInterno ? 'Ppto. interno' : 'Presupuestado'}</th><th style={{ ...th, textAlign: 'right' }}>Real a la fecha</th><th style={{ ...th, textAlign: 'right' }}>Diferencia</th></tr></thead>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th} /><th style={{ ...th, textAlign: 'right' }}>Presupuestado</th><th style={{ ...th, textAlign: 'right' }}>Real a la fecha</th><th style={{ ...th, textAlign: 'right' }}>Diferencia</th></tr></thead>
             <tbody>
-              {fila('Ingresos (contrato vs facturado)', mes ? null : contrato, ventas, false, true, mes ? null : contrato)}
-              {fila('Costos', pptoTot, realTot, false, false, pcliTot)}
-              {fila('Margen $', mes ? null : mp, mr, false, false, mes ? null : mpc)}
-              {fila('Margen %', mes || contrato <= 0 ? null : mp / contrato * 100, ventas > 0 ? mr / ventas * 100 : 0, true, false, mes || contrato <= 0 ? null : mpc / contrato * 100)}
+              {fila('Ingresos (contrato vs facturado)', mes ? null : contrato, ventas, false, true)}
+              {fila('Costos', pptoTot, realTot, false)}
+              {fila('Margen $', mes ? null : mp, mr, false)}
+              {fila('Margen %', mes || contrato <= 0 ? null : mp / contrato * 100, ventas > 0 ? mr / ventas * 100 : 0, true)}
             </tbody></table>
-          {!mes && contrato > 0 && <p style={{ fontSize: 12, color: '#475467', margin: '8px 0 0' }}>Proyección al término del proyecto: costo final estimado <b>${$(costoFinal)}</b> (lo gastado más lo que falta del presupuesto{hayInterno ? ' interno' : ''}) · margen proyectado <b style={{ color: contrato - costoFinal < 0 ? '#b42318' : undefined }}>${$(contrato - costoFinal)} ({((contrato - costoFinal) / contrato * 100).toFixed(1)}%)</b>.</p>}
+          {!mes && contrato > 0 && <p style={{ fontSize: 12, color: '#475467', margin: '8px 0 0' }}>Proyección al término del proyecto: costo final estimado <b>${$(costoFinal)}</b> (lo gastado más lo que falta del presupuesto) · margen proyectado <b style={{ color: contrato - costoFinal < 0 ? '#b42318' : undefined }}>${$(contrato - costoFinal)} ({((contrato - costoFinal) / contrato * 100).toFixed(1)}%)</b>.</p>}
         </div>
       })()}
     </div>

@@ -200,6 +200,7 @@ function Unidades({ unidades, recargar }: { unidades: Unidad[], recargar: () => 
 function Catalogo() {
   const [catalogo, setCatalogo] = useState<any[]>([]); const [cuentas, setCuentas] = useState<Record<string, string>>({}); const [grupos, setGrupos] = useState<any[]>([])
   const [nuevoNombre, setNuevoNombre] = useState(''); const [nuevaCuenta, setNuevaCuenta] = useState(''); const [msg, setMsg] = useState('')
+  const [edNom, setEdNom] = useState<{ id: string, texto: string } | null>(null)
   const cargarCatalogo = useCallback(async () => {
     const [c, k] = await Promise.all([supabase.from('fin_catalogo_partidas').select('*').order('orden').order('nombre'), cargarCuentas()])
     setCatalogo(c.data || []); setCuentas(k.nombres); setGrupos(k.grupos)
@@ -214,6 +215,17 @@ function Catalogo() {
     if (ya) { setMsg(`Ya existe la subpartida «${ya.nombre}». Usa esa en vez de crear «${nombre}».`); return }
     const { error } = await supabase.from('fin_catalogo_partidas').insert({ nombre, nombre_norm: norm, cuenta: nuevaCuenta, cuentas: cuentasGrupo, orden: catalogo.length })
     if (error) setMsg('No se pudo crear: ' + error.message); else { setNuevoNombre(''); setNuevaCuenta(''); setMsg(`Subpartida «${nombre}» creada.`); cargarCatalogo() }
+  }
+  const renombrarCatalogo = async (c: any, texto: string) => {
+    setEdNom(null)
+    const nombre = texto.trim().replace(/\s+/g, ' ')
+    if (!nombre || nombre === c.nombre) return
+    const norm = normNombre(nombre); const ya = catalogo.find(x => x.id !== c.id && x.nombre_norm === norm)
+    if (ya) { setMsg(`Ya existe la subpartida «${ya.nombre}». Elige otro nombre.`); return }
+    const { error } = await supabase.from('fin_catalogo_partidas').update({ nombre, nombre_norm: norm }).eq('id', c.id)
+    if (error) { setMsg('No se pudo renombrar: ' + error.message); return }
+    await supabase.from('fin_partidas').update({ nombre }).eq('catalogo_id', c.id)   // el nombre también se copia en cada proyecto
+    setMsg(`«${c.nombre}» ahora se llama «${nombre}» (también en todos los proyectos).`); cargarCatalogo()
   }
   const cambiarCuentaCatalogo = async (c: any, cuenta: string) => {
     const { data: ps } = await supabase.from('fin_partidas').select('id').eq('catalogo_id', c.id)
@@ -243,7 +255,9 @@ function Catalogo() {
       <details style={{ margin: '0 0 10px', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: '#344054', fontWeight: 600 }}>Cuentas de Kame que agrupa cada cuenta de trabajo</summary>
         <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#475467' }}>{grupos.map(g => <li key={g.grupo}><b>{g.numero}. {g.nombre}</b> (Kame: {g.nombre_kame}, {g.grupo}) — absorbe: {(catalogo.find(c => c.cuenta === g.grupo)?.cuentas || g.grupo).split(',').filter((x: string) => x !== g.grupo).map((x: string) => cuentas[x] ? `${x} ${cuentas[x]}` : x).join('; ') || 'ninguna otra'}</li>)}</ul></details>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>Subpartida</th><th style={th}>Cuenta de trabajo</th><th style={th}>Costo real desde</th><th style={th}></th></tr></thead>
-        <tbody>{[...catalogo].sort((a, b) => a.cuenta.localeCompare(b.cuenta) || a.nombre.localeCompare(b.nombre)).map(c => <tr key={c.id}><td style={td}>{c.nombre}</td>
+        <tbody>{[...catalogo].sort((a, b) => a.cuenta.localeCompare(b.cuenta) || a.nombre.localeCompare(b.nombre)).map(c => <tr key={c.id}><td style={td}>{edNom?.id === c.id
+            ? <input autoFocus value={edNom!.texto} onChange={e => setEdNom({ id: c.id, texto: e.target.value })} onBlur={() => renombrarCatalogo(c, edNom!.texto)} onKeyDown={e => { if (e.key === 'Enter') renombrarCatalogo(c, edNom!.texto); if (e.key === 'Escape') setEdNom(null) }} style={{ ...inp, padding: '4px 6px', width: 240 }} />
+            : <span>{c.nombre} <button onClick={() => setEdNom({ id: c.id, texto: c.nombre })} title="Editar nombre" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#667085', fontSize: 13 }}>✎</button></span>}</td>
           <td style={td}>{c.fuente === 'remuneraciones' ? <span style={{ color: '#667085' }}>{nomCuenta(cuentas, CUENTA_REM)}</span> :
             <select value={c.cuenta} onChange={e => cambiarCuentaCatalogo(c, e.target.value)} style={{ ...inp, padding: '4px 6px', maxWidth: 380 }}>{!cuentasOpc.includes(c.cuenta) && <option value={c.cuenta}>{c.cuenta || 'Elegir cuenta…'}</option>}{cuentasOpc.map(k => <option key={k} value={k}>{k} · {cuentas[k]}</option>)}</select>}</td>
           <td style={td}>{c.fuente === 'remuneraciones' ? 'Remuneraciones de BUK' : 'Facturas de Kame asignadas'}</td><td style={td}>{c.fuente !== 'remuneraciones' && <button onClick={() => eliminarCatalogo(c)} title="Eliminar subpartida" style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Eliminar</button>}</td></tr>)}</tbody></table>

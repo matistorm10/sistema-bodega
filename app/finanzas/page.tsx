@@ -585,6 +585,16 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
   }
   const borrarContrato = async (c: any) => { if (!confirm(`¿Borrar «${c.descripcion}»? Los EDP asociados quedan sin contrato.`)) return; await supabase.from('fin_contratos').delete().eq('id', c.id); I.cargar() }
   // EDP
+  const FACTORINGS = ['PRIMUS CAPITAL S.A.', 'Factoring Security S.A.', 'ACF CAPITAL S.A.']   // empresas de factoring con las que ya hemos operado (por defecto)
+  const opcionesFactoring = [...new Set([...FACTORINGS, ...I.edps.map(x => x.factoring).filter(Boolean)])]
+  const cambiarFactoring = async (x: any, factorizado: boolean, factoring: string | null) => {
+    const { error } = await supabase.from('fin_edp').update({ factorizado, factoring: factorizado ? factoring : null }).eq('id', x.id)
+    if (!err(error)) I.cargar()
+  }
+  const elegirFactoring = (x: any, v: string) => {
+    if (v === '__otro') { const n = (prompt('Nombre de la empresa de factoring:') || '').trim(); if (n) cambiarFactoring(x, true, n); return }
+    cambiarFactoring(x, true, v || null)
+  }
   const [eEdit, setEEdit] = useState<string | null>(null); const eVacio = { numero: '', descripcion: '', oc: '', contrato_id: '', monto: '', avance: '', fecha: hoyISO() }; const [fe, setFe] = useState(eVacio)
   const cDefecto = I.contratos.find(c => c.tipo === 'original')?.id || I.contratos[0]?.id || ''
   const cSel = fe.contrato_id || cDefecto
@@ -650,15 +660,19 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
           <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>2. EDP: lo que le cobramos al cliente</h2>
           <p style={{ fontSize: 12, color: '#667085', margin: '0 0 4px' }}><b>Qué hacer:</b> crea un EDP cada vez que presentas un estado de pago (N°, valor neto, fecha). Cuando el cliente lo apruebe, cambia su estado a <b>Aprobado</b>.</p>
           <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}><b>Facturado:</b> las facturas de venta de Kame se asocian solas al EDP si su glosa dice «EDP N°…». <b>Pincha el monto facturado</b> para ver esas facturas y, si alguna está mal, sacarla del EDP: vuelve a la sección 3 para asignarla a otro.</p>
-          {I.edps.length > 0 && <div style={{ overflowX: 'auto', marginBottom: 8 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>N°</th><th style={th}>Descripción</th><th style={th}>N° OC</th><th style={th}>Presentado</th><th style={{ ...th, textAlign: 'right' }}>Avance acum.</th><th style={{ ...th, textAlign: 'right' }}>Valor neto</th><th style={th}>Estado</th><th style={{ ...th, textAlign: 'right' }}>Facturado</th><th style={{ ...th, textAlign: 'right' }}>Por facturar</th><th style={th}>Cobro</th><th style={th} /></tr></thead>
+          {I.edps.length > 0 && <div style={{ overflowX: 'auto', marginBottom: 8 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>N°</th><th style={th}>Descripción</th><th style={th}>N° OC</th><th style={th}>Presentado</th><th style={{ ...th, textAlign: 'right' }}>Avance acum.</th><th style={{ ...th, textAlign: 'right' }}>Valor neto</th><th style={th}>Estado</th><th style={{ ...th, textAlign: 'right' }}>Facturado</th><th style={{ ...th, textAlign: 'right' }}>Por facturar</th><th style={th}>Cobro</th><th style={th}>Factoring</th><th style={th} /></tr></thead>
             <tbody>{I.edps.map(x => {
               const fac = I.facturadoDe(x.id); const dif = Number(x.monto) - fac; const e = ep(x); const docsX = I.docs.filter(d => d.edp_id === x.id)
               return [<tr key={x.id}><td style={td}>{docsX.length > 0 && <span onClick={() => setAbiertos(a => ({ ...a, [x.id]: !a[x.id] }))} style={{ cursor: 'pointer', color: '#98a2b3' }}>{abiertos[x.id] ? '▾' : '▸'} </span>}{x.numero}</td><td style={td}>{x.descripcion || '—'}</td><td style={td}>{x.orden_compra || '—'}</td><td style={td}>{fechaCL(x.fecha_presentacion)}</td><td style={der}>{x.avance_pct != null ? Number(x.avance_pct) + '%' : '—'}</td><td style={der}>{$(Number(x.monto))}</td>
                 <td style={td}><select value={x.estado} onChange={ev => cambiarEstado(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, background: e[2], color: e[1] }}><option value="presentado">Presentado</option><option value="aprobado">Aprobado</option></select>{x.fecha_aprobacion && <div style={{ fontSize: 11, color: '#667085' }}>aprob. {fechaCL(x.fecha_aprobacion)}</div>}</td>
                 <td style={der}>{fac ? <span onClick={() => setAbiertos(a => ({ ...a, [x.id]: !a[x.id] }))} title="Ver las facturas de este monto" style={{ cursor: 'pointer', color: AZUL, textDecoration: 'underline' }}>{$(fac)}</span> : '—'}</td><td style={{ ...der, color: Math.abs(dif) < 1 ? '#067647' : undefined }}>{Math.abs(dif) < 1 ? 'Facturado' : $(dif)}</td>
                 <td style={td}>{(() => { const c = I.cobroEdp(x.id); return c ? <span title={c.parcial ? 'Algunas facturas del EDP aún no aparecen en Kame' : undefined} style={{ fontSize: 12, padding: '2px 8px', borderRadius: 99, background: c.bg, color: c.color, whiteSpace: 'nowrap' }}>{c.txt}{c.parcial ? ' *' : ''}</span> : <span style={{ color: '#98a2b3' }}>—</span> })()}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  <button onClick={() => cambiarFactoring(x, !x.factorizado, x.factorizado ? null : (x.factoring || null))} title="Marca si este EDP se cedió a una empresa de factoring" style={{ ...btn(!!x.factorizado), padding: '3px 10px', fontSize: 12, background: x.factorizado ? '#7c3aed' : '#fff' }}>{x.factorizado ? '✓ Factorizado' : 'Factorizado'}</button>
+                  {x.factorizado && <div><select value={x.factoring || ''} onChange={ev => elegirFactoring(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, marginTop: 4, maxWidth: 190 }}><option value="">Elegir factoring…</option>{opcionesFactoring.map(f => <option key={f} value={f}>{f}</option>)}<option value="__otro">Otro…</option></select></div>}
+                </td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}><button onClick={() => { setEEdit(x.id); setFe({ numero: x.numero, descripcion: x.descripcion || '', oc: x.orden_compra || '', contrato_id: x.contrato_id || '', monto: String(Math.round(Number(x.monto))), avance: x.avance_pct != null ? String(x.avance_pct) : '', fecha: x.fecha_presentacion || '' }) }} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Editar</button> <button onClick={() => borrarEdp(x)} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Borrar</button></td></tr>,
-                ...(abiertos[x.id] ? [<tr key={x.id + 'det'}><td style={{ ...td, background: '#f8fafc' }} colSpan={11}>
+                ...(abiertos[x.id] ? [<tr key={x.id + 'det'}><td style={{ ...td, background: '#f8fafc' }} colSpan={12}>
                   <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Facturas de Kame dentro del EDP N°{x.numero} (suman ${$(fac)})</div>
                   {docsX.map(d => <div key={d.key} style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, padding: '4px 0', borderBottom: '1px solid #eaecf0' }}>
                     <span style={{ width: 80 }}>{fechaCL(d.fecha)}</span><span style={{ width: 190 }}>{d.tipo ? `${d.tipo} ${d.folio || ''}` : 'Asiento sin documento'}</span><span style={{ flex: 1, color: '#667085' }}>{d.nombre || ''} · {d.glosa.slice(0, 70)}</span>
@@ -667,7 +681,8 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
                     <button onClick={() => asignarDoc(d, null)} title="Sacarla de este EDP: vuelve a «Facturas de venta sin EDP»" style={{ ...btn(false), padding: '2px 8px', fontSize: 12 }}>Sacar del EDP</button></div>)}
                 </td></tr>] : [])]
             })}
-              <tr><td style={{ ...td, fontWeight: 600 }} colSpan={5}>Total</td><td style={{ ...der, fontWeight: 600 }}>{$(I.edpTot)}</td><td style={td} /><td style={{ ...der, fontWeight: 600 }}>{$(I.docs.filter(d => d.edp_id).reduce((t, d) => t + d.monto, 0))}</td><td style={{ ...der, fontWeight: 600 }}>{$(I.porFacturar + I.porAprobar)}</td><td style={td} /><td style={td} /></tr></tbody></table></div>}
+              <tr><td style={{ ...td, fontWeight: 600 }} colSpan={5}>Total</td><td style={{ ...der, fontWeight: 600 }}>{$(I.edpTot)}</td><td style={td} /><td style={{ ...der, fontWeight: 600 }}>{$(I.docs.filter(d => d.edp_id).reduce((t, d) => t + d.monto, 0))}</td><td style={{ ...der, fontWeight: 600 }}>{$(I.porFacturar + I.porAprobar)}</td><td style={td} /><td style={td} /><td style={td} /></tr></tbody></table></div>}
+          {(() => { const f = I.edps.filter(x => x.factorizado); if (!f.length) return null; const por: Record<string, { n: number, m: number }> = {}; f.forEach(x => { const k = x.factoring || 'Sin elegir factoring'; por[k] = por[k] || { n: 0, m: 0 }; por[k].n++; por[k].m += Number(x.monto) }); return <p style={{ fontSize: 12, margin: '0 0 8px', color: '#5b21b6' }}><b>Factorizado:</b> ${$(f.reduce((t, x) => t + Number(x.monto), 0))} en {f.length} EDP · {Object.entries(por).map(([k, v]) => `${k}: ${v.n} EDP, $${$(v.m)}`).join(' · ')}</p> })()}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: eEdit ? '#fff7ed' : undefined, padding: eEdit ? 8 : 0, borderRadius: 8 }}>
             <input value={fe.numero} onChange={e => setFe({ ...fe, numero: e.target.value })} placeholder="N° EDP" style={{ ...inp, width: 80 }} />
             <input value={fe.descripcion} onChange={e => setFe({ ...fe, descripcion: e.target.value })} placeholder="Descripción (ej. Anticipo)" style={{ ...inp, width: 220 }} />

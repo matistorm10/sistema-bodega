@@ -284,10 +284,16 @@ export async function POST(req: NextRequest) {
       while (!fin && page <= 120) {
         if (Date.now() - t0 > 48_000) { cortado = true; break }
         const lote = await Promise.all([0, 1, 2, 3, 4].map(async i => {
-          const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page + i), per_page: '100' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
-          const j: any = await r.json().catch(() => null)
-          if (!r.ok || !j || j.Estado === 'Error') throw new Error('Kame respondió con error: ' + JSON.stringify(j).slice(0, 300))
-          return (j.items || []) as any[]
+          // Kame a veces responde «Execution Timeout Expired»: se reintenta la página hasta 3 veces.
+          let ultimo = ''
+          for (let intento = 1; intento <= 3; intento++) {
+            const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page + i), per_page: '100' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+            const j: any = await r.json().catch(() => null)
+            if (r.ok && j && j.Estado !== 'Error') return (j.items || []) as any[]
+            ultimo = JSON.stringify(j).slice(0, 300)
+            if (intento < 3) await new Promise(res => setTimeout(res, 4000))
+          }
+          throw new Error('Kame respondió con error: ' + ultimo)
         }))
         lote.forEach(l => items.push(...l)); if (lote.some(l => l.length < 100)) fin = true; page += 5
       }

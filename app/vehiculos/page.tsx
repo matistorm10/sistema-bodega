@@ -378,7 +378,7 @@ export default function Vehiculos() {
                           {v.patente || v.codigo_interno || 'Sin identificar'} · {v.tipo}
                         </p>
                         <p style={{fontSize:'12px',color:'#667085',margin:'0'}}>
-                          {[v.marca, v.modelo, v.anio].filter(Boolean).join(' ')} · {Number(v.lectura_actual).toLocaleString('es-CL')} {v.tipo_medicion} · {v.ubicaciones?.nombre || 'Sin ubicación'}
+                          {[v.marca, v.modelo, v.anio].filter(Boolean).join(' ')} · {Number(v.lectura_actual).toLocaleString('es-CL')} {v.tipo_medicion} · Próx. mantención: {estM && estM.proximaLectura != null ? `${estM.proximaLectura.toLocaleString('es-CL')} ${estM.unidad}` : '—'}
                         </p>
                       </div>
                       <div style={{display:'flex',alignItems:'center',gap:'6px'}}>

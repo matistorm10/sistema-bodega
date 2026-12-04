@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
     [`kame ${actual}`, () => libro(actual)], [`kame ${anterior}`, () => libro(anterior)],
     [`buk ${actual}`, () => llamar({ accion: 'buk_sync_mes', mes: actual })], [`buk ${anterior}`, () => llamar({ accion: 'buk_sync_mes', mes: anterior })],
     ['por cobrar', () => llamar({ accion: 'cxc_sync' })],
+    ['por pagar', () => llamar({ accion: 'cxp_sync' })],
   ]
   const res = await Promise.all(trabajos.map(async ([n, f]) => {
     try { return { trabajo: n, ok: true, ...(await f()) } } catch (e: any) {

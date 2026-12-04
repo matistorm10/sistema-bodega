@@ -22,7 +22,7 @@ const td: React.CSSProperties = { fontSize: 13, padding: '6px 8px', borderBottom
 const der: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
 
 type Unidad = { id: string, nombre: string, grupo: string | null, activa: boolean, monto_contrato_base: number, presupuesto_desde?: string | null, presupuesto_hasta?: string | null }
-type Pestana = 'unidades' | 'presupuesto' | 'ingresos' | 'resultado' | 'kame' | 'matriz'
+type Pestana = 'unidades' | 'presupuesto' | 'ingresos' | 'resultado' | 'kame' | 'matriz' | 'porpagar'
 
 export default function Finanzas() {
   const { usuario, cargando } = useUsuarioActual()
@@ -52,13 +52,13 @@ export default function Finanzas() {
   const matriz = unidades.find(esMatriz)
   const activas = unidades.filter(u => u.activa && !esMatriz(u))
   const proyectoId = activas.some(u => u.id === proyecto) ? proyecto : ''
-  const tabsProy: [Pestana, string][] = [['resultado', 'Resultado'], ['ingresos', 'Ingresos'], ['presupuesto', 'Presupuesto']]
+  const tabsProy: [Pestana, string][] = [['resultado', 'Resultado'], ['ingresos', 'Ingresos'], ['presupuesto', 'Presupuesto'], ['porpagar', 'Por pagar']]
   const tabsConf: [Pestana, string][] = [['unidades', 'Unidades y catálogo'], ['kame', 'Conexión Kame']]
   return (
     <main style={fondoPagina}>
       <div style={{ padding: '1.5rem', fontFamily: 'system-ui,sans-serif', maxWidth: 1100, margin: '0 auto' }}>
         {cab}
-        {tab !== 'matriz' && tab !== 'unidades' && tab !== 'kame' && <div style={{ ...card, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        {tab !== 'matriz' && tab !== 'unidades' && tab !== 'kame' && tab !== 'porpagar' && <div style={{ ...card, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>Centro de costo</span>
           <select value={proyectoId} onChange={e => setProyecto(e.target.value)} style={{ ...inp, minWidth: 340, fontWeight: 600 }}><option value="">Todos los proyectos (resumen)</option>{activas.map(u => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select>
           <span style={{ fontSize: 12, color: '#667085' }}>Lo que elijas aquí se usa en Resultado, Ingresos y Presupuesto.</span>
@@ -76,11 +76,108 @@ export default function Finanzas() {
         {tab === 'unidades' && <Unidades unidades={unidades} recargar={cargarUnidades} />}
         {tab === 'presupuesto' && <Presupuesto unidades={activas} uid={proyectoId} recargar={cargarUnidades} />}
         {tab === 'ingresos' && <Ingresos unidades={activas} uid={proyectoId} />}
+        {tab === 'porpagar' && <PorPagar unidades={unidades} />}
         {tab === 'kame' && <ConexionKame />}
         {tab === 'matriz' && matriz && <CasaMatriz unidad={matriz} />}
         {tab === 'resultado' && <Resultado unidades={activas} proyecto={proyectoId} setProyecto={setProyecto} />}
       </div>
     </main>
+  )
+}
+
+// ───────────────────────── Por pagar (facturas de proveedores pendientes, con vencimiento) ─────────────────────────
+function PorPagar({ unidades }: { unidades: Unidad[] }) {
+  type Doc = { clave: string, rut: string, razon: string | null, documento: string, folio: number, fecha: string | null, vence: string | null, saldo: number, total: number, pagado: number, sincronizado_en: string }
+  const [docs, setDocs] = useState<Doc[]>([]); const [proy, setProy] = useState<Record<string, string>>({}); const [cargando, setCargando] = useState(true)
+  const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
+  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState('')
+  const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
+  useEffect(() => { (async () => {
+    setCargando(true)
+    const [d, a] = await Promise.all([traerTodo('fin_cxp', '*', 'clave'), traerTodo('fin_asientos', 'kame_id,doc_rut,doc_folio,unidad_id,unidad_texto', 'kame_id')])
+    const nombres = new Map(unidades.map(u => [u.id, u.nombre])); const m: Record<string, Set<string>> = {}
+    a.forEach((x: any) => { if (!x.doc_rut || !x.doc_folio) return; const n = (x.unidad_id && nombres.get(x.unidad_id)) || x.unidad_texto; if (!n) return; const k = `${x.doc_rut}|${x.doc_folio}`; (m[k] = m[k] || new Set()).add(n) })
+    setProy(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].join(' / ')])))
+    setDocs(d as Doc[]); setCargando(false)
+  })() }, [unidades])
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+  const dias = (v: string | null) => v ? Math.round((new Date(v + 'T00:00:00Z').getTime() - new Date(hoy + 'T00:00:00Z').getTime()) / 86400000) : null
+  const bandaDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'vencido' : d <= 7 ? 'semana' : d <= 30 ? 'mes' : 'mas' }
+  const proyDe = (d: Doc) => proy[`${d.rut}|${d.folio}`] || ''
+  const pendientes = docs.filter(d => d.saldo > 0.5)
+  const aFavor = docs.filter(d => d.saldo < -0.5)
+  const q = busca.trim().toLowerCase()
+  const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)))
+  const suma = (l: Doc[]) => l.reduce((t, d) => t + d.saldo, 0)
+  const porBanda = (b: string) => base.filter(d => bandaDe(d.vence) === b)
+  const lista = base.filter(d => (banda === 'todas' || bandaDe(d.vence) === banda) && (!hasta || (d.vence || '9999') <= hasta)).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || b.saldo - a.saldo)
+  const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: d.razon || d.rut, docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista])
+  const selTotal = suma(lista.filter(d => sel.has(d.clave)))
+  const alternar = (c: string) => setSel(p => { const n = new Set(p); n.has(c) ? n.delete(c) : n.add(c); return n })
+  const ult = docs.reduce((m, d) => d.sincronizado_en > m ? d.sincronizado_en : m, '')
+  const nombresProy = [...new Set(Object.values(proy).flatMap(v => v.split(' / ')))].sort()
+  const fecha = (v: string | null) => v ? v.split('-').reverse().join('-') : '—'
+  const estado = (v: string | null) => { const d = dias(v); if (d === null) return <span style={{ color: '#667085' }}>sin vencimiento</span>; if (d < 0) return <span style={{ color: '#b42318', fontWeight: 600 }}>vencida hace {-d} d</span>; if (d === 0) return <span style={{ color: '#b54708', fontWeight: 600 }}>vence hoy</span>; return <span style={{ color: d <= 7 ? '#b54708' : '#667085' }}>en {d} d</span> }
+  const bandas: [typeof banda, string, string][] = [['vencido', 'Vencido', '#b42318'], ['semana', 'Vence en 7 días', '#b54708'], ['mes', 'Entre 8 y 30 días', '#344054'], ['mas', 'Más adelante', '#344054'], ['sin', 'Sin vencimiento', '#667085']]
+  const fila = (d: Doc, conProv: boolean) => (
+    <tr key={d.clave} style={{ background: sel.has(d.clave) ? '#eff8ff' : undefined }}>
+      <td style={td}><input type="checkbox" checked={sel.has(d.clave)} onChange={() => alternar(d.clave)} /></td>
+      <td style={td}>{fecha(d.vence)}</td><td style={td}>{estado(d.vence)}</td>
+      {conProv && <td style={td}>{d.razon || d.rut}</td>}
+      <td style={td}>{d.documento.toLowerCase()} {d.folio}</td>
+      <td style={{ ...td, color: '#667085' }}>{proyDe(d) || '—'}</td>
+      <td style={{ ...td, color: '#667085' }}>{fecha(d.fecha)}</td>
+      <td style={der}>{d.pagado > 0.5 ? <span style={{ color: '#667085', fontSize: 11 }}>abonado {$(d.pagado)} · </span> : null}<b>{$(d.saldo)}</b></td>
+    </tr>)
+  return (
+    <div>
+      <div style={card}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'stretch' }}>
+          <div style={{ flex: '1 1 160px', borderRadius: 12, padding: '10px 14px', background: banda === 'todas' ? '#eff8ff' : '#f9fafb', cursor: 'pointer', border: '1px solid #eaecf0' }} onClick={() => setBanda('todas')}>
+            <div style={{ fontSize: 12, color: '#667085' }}>Total por pagar</div><div style={{ fontSize: 20, fontWeight: 700 }}>${$(suma(base))}</div><div style={{ fontSize: 11, color: '#667085' }}>{base.length} facturas</div>
+          </div>
+          {bandas.map(([k, l, c]) => <div key={k} onClick={() => setBanda(banda === k ? 'todas' : k)} style={{ flex: '1 1 150px', borderRadius: 12, padding: '10px 14px', background: banda === k ? '#eff8ff' : '#f9fafb', cursor: 'pointer', border: '1px solid #eaecf0' }}>
+            <div style={{ fontSize: 12, color: '#667085' }}>{l}</div><div style={{ fontSize: 18, fontWeight: 700, color: c }}>${$(suma(porBanda(k)))}</div><div style={{ fontSize: 11, color: '#667085' }}>{porBanda(k).length} facturas</div>
+          </div>)}
+        </div>
+        <div style={{ fontSize: 11, color: '#667085', marginTop: 8 }}>{cargando ? 'Cargando…' : ult ? `Datos de Kame al ${new Date(ult).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}. Se actualizan cada madrugada.` : 'Aún no hay datos: en Conexión Kame → Avanzado, aprieta «Sincronizar cuentas por pagar».'}{aFavor.length > 0 && ` · ${aFavor.length} documentos con saldo a favor (${$(-suma(aFavor))}) no se cuentan.`}</div>
+      </div>
+      <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar proveedor, RUT o folio" style={{ ...inp, width: 240 }} />
+        <select value={proyecto} onChange={e => setProyecto(e.target.value)} style={inp}><option value="">Todos los centros de costo</option>{nombresProy.map(n => <option key={n} value={n}>{n}</option>)}</select>
+        <label style={{ fontSize: 12 }}>Vence hasta <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} style={inp} /></label>
+        {hasta && <button style={btn(false)} onClick={() => setHasta('')}>Quitar fecha</button>}
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          <button style={btn(vista === 'facturas')} onClick={() => setVista('facturas')}>Por factura</button>
+          <button style={btn(vista === 'proveedores')} onClick={() => setVista('proveedores')}>Por proveedor</button>
+        </div>
+      </div>
+      {sel.size > 0 && <div style={{ ...card, background: '#eff8ff', display: 'flex', gap: 12, alignItems: 'center', position: 'sticky', top: 8, zIndex: 2 }}>
+        <b>Seleccionadas para pagar: {lista.filter(d => sel.has(d.clave)).length} facturas · ${$(selTotal)}</b>
+        <button style={btn(false)} onClick={() => setSel(new Set())}>Limpiar selección</button>
+        <span style={{ fontSize: 11, color: '#667085' }}>Es solo para calcular cuánto pagar hoy; no registra pagos (eso se hace en Kame).</span>
+      </div>}
+      <div style={{ ...card, overflowX: 'auto' }}>
+        {vista === 'facturas' ? (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr><th style={th} /><th style={th}>Vence</th><th style={th}>Estado</th><th style={th}>Proveedor</th><th style={th}>Documento</th><th style={th}>Centro de costo</th><th style={th}>Emitida</th><th style={{ ...th, textAlign: 'right' }}>Saldo por pagar</th></tr></thead>
+            <tbody>{lista.map(d => fila(d, true))}</tbody>
+          </table>
+        ) : (
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr><th style={th}>Proveedor</th><th style={th}>Facturas</th><th style={th}>Próximo vencimiento</th><th style={{ ...th, textAlign: 'right' }}>Saldo por pagar</th></tr></thead>
+            <tbody>{provs.map(p => { const ab = abierto === p.rut; const prox = p.docs.reduce((m: string | null, d) => !d.vence ? m : (!m || d.vence < m ? d.vence : m), null)
+              return [
+                <tr key={p.rut} onClick={() => setAbierto(ab ? null : p.rut)} style={{ cursor: 'pointer', background: ab ? '#f9fafb' : undefined }}>
+                  <td style={td}><b>{ab ? '▾' : '▸'} {p.razon}</b> <span style={{ color: '#98a2b3', fontSize: 11 }}>{p.rut}</span></td><td style={td}>{p.docs.length}</td><td style={td}>{fecha(prox)} · {estado(prox)}</td><td style={der}><b>{$(suma(p.docs))}</b></td>
+                </tr>,
+                ...(ab ? [<tr key={p.rut + 'd'}><td colSpan={4} style={{ padding: '0 0 8px 24px' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>{p.docs.map(d => fila(d, false))}</tbody></table></td></tr>] : [])]
+            })}</tbody>
+          </table>
+        )}
+        {!cargando && lista.length === 0 && <p style={{ fontSize: 13, color: '#667085', margin: '8px 0 0' }}>No hay facturas por pagar con estos filtros.</p>}
+      </div>
+    </div>
   )
 }
 
@@ -1298,6 +1395,7 @@ function ConexionKame() {
         <button disabled={ocupado} onClick={() => llamar({ accion: 'parametros', ruta })} style={btn(false, ocupado)}>Buscar parámetros de fecha</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_resumen' })} style={btn(false, ocupado)}>Resumen cuentas por cobrar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_resumen', endpoint: 'getCuentaxPagar' })} style={btn(false, ocupado)}>Resumen cuentas por pagar</button>
+        <button disabled={ocupado} onClick={() => llamar({ accion: 'cxp_sync' })} style={btn(true, ocupado)}>Sincronizar cuentas por pagar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_sync' })} style={btn(true, ocupado)}>Sincronizar cuentas por cobrar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'llamar', metodo, ruta, query: parse(query), cuerpo: parse(cuerpo) })} style={btn(true, ocupado)}>2. Consultar</button>
       </div>

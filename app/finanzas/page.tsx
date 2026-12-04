@@ -89,7 +89,7 @@ export default function Finanzas() {
 // ───────────────────────── Por pagar (facturas de proveedores pendientes, con vencimiento) ─────────────────────────
 function PorPagar({ unidades }: { unidades: Unidad[] }) {
   type Doc = { clave: string, rut: string, razon: string | null, documento: string, folio: number, fecha: string | null, vence: string | null, saldo: number, total: number, pagado: number, sincronizado_en: string, direccion?: string | null, condicion?: string | null }
-  type Lote = { id: string, numero: number, creado_en: string, creado_por: string | null, total: number, n: number, nota: string | null, items: ItemPago[] }
+  type Lote = { id: string, numero: number, creado_en: string, cerrado_en: string | null, estado: string, creado_por: string | null, total: number, n: number, nota: string | null, items: ItemPago[] }
   const [docs, setDocs] = useState<Doc[]>([]); const [cargando, setCargando] = useState(true)
   const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null }>>({})
   const [notas, setNotas] = useState<Record<string, string>>({}); const [lotes, setLotes] = useState<Lote[]>([])
@@ -97,6 +97,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState('')
   const [ocultarEnviadas, setOcultarEnviadas] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
+  const [loteId, setLoteId] = useState<string | null>(null); const [destino, setDestino] = useState('')
   const [modal, setModal] = useState<'resumen' | 'lotes' | null>(null); const [rutFicha, setRutFicha] = useState<string | null>(null)
   const [notaLote, setNotaLote] = useState(''); const [correo, setCorreo] = useState(''); const [guardando, setGuardando] = useState(false); const [msg, setMsg] = useState('')
   const [fPlazo, setFPlazo] = useState(''); const [fCond, setFCond] = useState(''); const [fNota, setFNota] = useState(''); const [fMsg, setFMsg] = useState('')
@@ -166,19 +167,53 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
     const asunto = `Facturas aprobadas para pago${numero ? ` · lote ${numero}` : ''} · ${fecha(hoy)}`
     window.location.href = `mailto:${encodeURIComponent(correo.trim())}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(textoCorreo(items, numero, nota))}`
   }
-  const cerrarLote = async () => {
+  const totalDe = (it: ItemPago[]) => Math.round(it.reduce((t, i) => t + i.monto, 0))
+  const nombreUsuario = async () => (await supabase.auth.getUser()).data.user?.email || null
+  // Guarda lo seleccionado como lote nuevo: borrador (se puede seguir editando) o cerrado (se descarga el Excel)
+  const crearLote = async (cerrar: boolean) => {
     if (itemsSel.length === 0) return
     setGuardando(true); setMsg('')
-    const { data: u } = await supabase.auth.getUser()
-    const { data, error } = await supabase.from('fin_pago_lotes').insert({ creado_por: u.user?.email || null, total: Math.round(selTotal), n: itemsSel.length, nota: notaLote.trim() || null, items: itemsSel }).select('*').single()
-    if (error || !data) { setGuardando(false); setMsg('No se pudo cerrar el lote: ' + (error?.message || '')); return }
-    const { blob, nombre } = await generarExcelPagos(itemsSel, { numero: data.numero, fecha: hoy, nota: notaLote.trim() || null })
-    descargarBlob(blob, nombre)
+    const { data, error } = await supabase.from('fin_pago_lotes').insert({ creado_por: await nombreUsuario(), estado: cerrar ? 'enviado' : 'borrador', cerrado_en: cerrar ? new Date().toISOString() : null, total: totalDe(itemsSel), n: itemsSel.length, nota: notaLote.trim() || null, items: itemsSel }).select('*').single()
+    if (error || !data) { setGuardando(false); setMsg('No se pudo guardar el lote: ' + (error?.message || '')); return }
+    if (cerrar) { const { blob, nombre } = await generarExcelPagos(itemsSel, { numero: data.numero, fecha: hoy, nota: notaLote.trim() || null }); descargarBlob(blob, nombre) }
     setSel(new Set()); setNotaLote(''); setGuardando(false); setModal('lotes')
-    setMsg(`Lote N° ${data.numero} cerrado: ${data.n} facturas por $${$(data.total)}. Se descargó el Excel; ahora puedes preparar el correo para Angela.`)
+    setMsg(cerrar ? `Lote N° ${data.numero} cerrado: ${data.n} facturas por $${$(data.total)}. Se descargó el Excel; ahora puedes preparar el correo para Angela.` : `Borrador N° ${data.numero} guardado (${data.n} facturas · $${$(data.total)}). Puedes seguir agregando o quitando facturas y cerrarlo cuando Finanzas esté listo.`)
     cargar()
   }
-  const reDescargar = async (l: Lote) => { const { blob, nombre } = await generarExcelPagos(l.items, { numero: l.numero, fecha: l.creado_en.slice(0, 10), nota: l.nota }); descargarBlob(blob, nombre) }
+  const agregarABorrador = async () => {
+    const l = lotes.find(x => x.id === destino); if (!l || itemsSel.length === 0) return
+    const ya = new Set((l.items || []).map(i => i.clave)); const items = [...(l.items || []), ...itemsSel.filter(i => !ya.has(i.clave))]
+    setGuardando(true)
+    const { error } = await supabase.from('fin_pago_lotes').update({ items, n: items.length, total: totalDe(items) }).eq('id', l.id)
+    setGuardando(false); if (error) { setMsg('No se pudo agregar: ' + error.message); return }
+    setSel(new Set()); setDestino(''); setModal('lotes'); setMsg(`Se agregaron las facturas al borrador N° ${l.numero} (ahora ${items.length} facturas · $${$(totalDe(items))}).`); cargar()
+  }
+  const guardarLote = async (l: Lote, parche: Partial<Lote>) => {
+    const items = (parche.items ?? l.items) || []
+    const { error } = await supabase.from('fin_pago_lotes').update({ ...parche, items, n: items.length, total: totalDe(items) }).eq('id', l.id)
+    if (error) { setMsg('No se pudo guardar: ' + error.message); return false }
+    await cargar(); return true
+  }
+  const quitarDeLote = (l: Lote, clave: string) => guardarLote(l, { items: (l.items || []).filter(i => i.clave !== clave) })
+  const sumarSeleccion = async (l: Lote) => { const ya = new Set((l.items || []).map(i => i.clave)); const nuevos = itemsSel.filter(i => !ya.has(i.clave)); if (nuevos.length === 0) { setMsg('No hay facturas nuevas seleccionadas para agregar.'); return }; if (await guardarLote(l, { items: [...(l.items || []), ...nuevos] })) { setSel(new Set()); setMsg(`Se agregaron ${nuevos.length} facturas.`) } }
+  const cerrarBorrador = async (l: Lote) => {
+    // Se actualizan montos con lo último de Kame; las facturas que ya se pagaron salen del lote
+    const vigentes = (l.items || []).map(i => porClave.get(i.clave)).filter((d): d is Doc => !!d).map(itemDe)
+    const quedaron = (l.items || []).length - vigentes.length
+    if (vigentes.length === 0) { setMsg('Todas las facturas de este lote ya figuran pagadas en Kame; no hay nada que cerrar.'); return }
+    const { error } = await supabase.from('fin_pago_lotes').update({ estado: 'enviado', cerrado_en: new Date().toISOString(), items: vigentes, n: vigentes.length, total: totalDe(vigentes) }).eq('id', l.id)
+    if (error) { setMsg('No se pudo cerrar: ' + error.message); return }
+    const { blob, nombre } = await generarExcelPagos(vigentes, { numero: l.numero, fecha: hoy, nota: l.nota }); descargarBlob(blob, nombre)
+    setLoteId(null); setModal('lotes'); setMsg(`Lote N° ${l.numero} cerrado (${vigentes.length} facturas · $${$(totalDe(vigentes))}). Se descargó el Excel.${quedaron > 0 ? ` ${quedaron} factura(s) ya pagadas en Kame salieron del lote.` : ''}`); cargar()
+  }
+  const reabrir = async (l: Lote) => { if (!confirm(`¿Reabrir el lote N° ${l.numero} como borrador? Podrás editarlo y volver a cerrarlo.`)) return; if (await guardarLote(l, { estado: 'borrador', cerrado_en: null })) setMsg(`El lote N° ${l.numero} volvió a borrador.`) }
+  const eliminarLote = async (l: Lote) => {
+    if (!confirm(`¿Eliminar el lote N° ${l.numero} (${l.n} facturas · $${$(l.total)})? Las facturas seguirán en la lista de por pagar; solo se borra el lote.`)) return
+    const { error } = await supabase.from('fin_pago_lotes').delete().eq('id', l.id)
+    if (error) { setMsg('No se pudo eliminar: ' + error.message); return }
+    setLoteId(null); setMsg(`Lote N° ${l.numero} eliminado.`); cargar()
+  }
+  const reDescargar = async (l: Lote) => { const { blob, nombre } = await generarExcelPagos(l.items, { numero: l.numero, fecha: (l.cerrado_en || l.creado_en).slice(0, 10), nota: l.nota }); descargarBlob(blob, nombre) }
   const pendientesDeLote = (l: Lote) => (l.items || []).filter(i => porClave.has(i.clave)).length
 
   // ── Ficha del proveedor ──
@@ -212,7 +247,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
       <td style={td}><input type="checkbox" checked={sel.has(d.clave)} onChange={() => alternar(d.clave)} /></td>
       <td style={td}>{fecha(v)}{plazo != null && <span title={`Vencimiento calculado: emisión + ${plazo} días (condición del proveedor)`} style={{ marginLeft: 6, fontSize: 10, background: '#f0f4ff', color: AZUL, borderRadius: 10, padding: '1px 6px' }}>{plazo} d</span>}</td><td style={td}>{estado(v)}</td>
       {conProv && <td style={td}><Prov d={d} /></td>}
-      <td style={td}>{d.documento.toLowerCase()} {d.folio}{l && <span title={`Incluida en el lote N° ${l.numero} (${fecha(l.creado_en.slice(0, 10))})`} style={{ marginLeft: 6, fontSize: 10, background: '#e6f4ea', color: '#137333', borderRadius: 10, padding: '1px 6px' }}>en pago · lote {l.numero}</span>}</td>
+      <td style={td}>{d.documento.toLowerCase()} {d.folio}{l && <span title={`Incluida en el lote N° ${l.numero} (${l.estado === 'borrador' ? 'borrador' : 'cerrado'})`} style={{ marginLeft: 6, fontSize: 10, background: l.estado === 'borrador' ? '#fef7e0' : '#e6f4ea', color: l.estado === 'borrador' ? '#986a00' : '#137333', borderRadius: 10, padding: '1px 6px' }}>{l.estado === 'borrador' ? 'borrador' : 'en pago'} · lote {l.numero}</span>}</td>
       <td style={{ ...td, color: '#667085' }}>{proyDe(d) || '—'}</td>
       <td style={{ ...td, color: '#667085' }}>{fecha(d.fecha)}</td>
       <td style={der}>{d.pagado > 0.5 ? <span style={{ color: '#667085', fontSize: 11 }}>abonado {$(d.pagado)} · </span> : null}<b>{$(d.saldo)}</b></td>
@@ -308,7 +343,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
       {modal === 'resumen' && (
         <div style={modalBase} onClick={() => setModal(null)}><div style={modalCaja} onClick={e => e.stopPropagation()}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3 style={{ margin: 0, fontSize: 17 }}>Resumen del lote de pago</h3><button style={btn(false)} onClick={() => setModal(null)}>Cerrar</button></div>
-          <p style={{ fontSize: 12, color: '#667085', margin: '4px 0 10px' }}>Revisa las facturas antes de cerrar. Puedes quitar las que no quieras pagar hoy. Al cerrar, el lote queda guardado y se descarga el Excel.</p>
+          <p style={{ fontSize: 12, color: '#667085', margin: '4px 0 10px' }}>Revisa las facturas y quita las que no quieras pagar hoy. «Guardar como borrador» lo deja guardado para seguir editándolo; «Cerrar lote» lo da por listo y descarga el Excel.</p>
           {itemsSel.length === 0 ? <p style={{ fontSize: 13 }}>No hay facturas seleccionadas.</p> : (
             <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead><tr><th style={th}>Factura</th><th style={th}>Proveedor</th><th style={th}>Vence</th><th style={{ ...th, textAlign: 'right' }}>Monto</th><th style={th}>Centro de costo</th><th style={th} /></tr></thead>
@@ -320,7 +355,11 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
           <div style={{ marginTop: 10 }}><label style={{ fontSize: 12, color: '#475467' }}>Nota para Angela (opcional)</label><br /><input value={notaLote} onChange={e => setNotaLote(e.target.value)} placeholder="Ej: pagar primero lo vencido de Cubiertas" style={{ ...inp, width: '100%', boxSizing: 'border-box' }} /></div>
           {msg && <p style={{ fontSize: 12, color: '#b42318' }}>{msg}</p>}
           <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-            <button style={btn(true, guardando || itemsSel.length === 0)} disabled={guardando || itemsSel.length === 0} onClick={cerrarLote}>{guardando ? 'Cerrando…' : 'Cerrar lote y descargar Excel'}</button>
+            <button style={btn(true, guardando || itemsSel.length === 0)} disabled={guardando || itemsSel.length === 0} onClick={() => crearLote(false)}>{guardando ? 'Guardando…' : 'Guardar como borrador'}</button>
+            <button style={btn(false, guardando || itemsSel.length === 0)} disabled={guardando || itemsSel.length === 0} onClick={() => crearLote(true)}>Cerrar lote y descargar Excel</button>
+            {lotes.some(l => l.estado === 'borrador') && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+              <select value={destino} onChange={e => setDestino(e.target.value)} style={inp}><option value="">Agregar a un borrador existente…</option>{lotes.filter(l => l.estado === 'borrador').map(l => <option key={l.id} value={l.id}>Borrador N° {l.numero} · {l.n} facturas · ${$(l.total)}</option>)}</select>
+              <button style={btn(false, !destino || guardando)} disabled={!destino || guardando} onClick={agregarABorrador}>Agregar</button></span>}
             <button style={btn(false)} onClick={() => setModal(null)}>Seguir seleccionando</button>
           </div>
         </div></div>)}
@@ -332,13 +371,40 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
           <div style={{ margin: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><label style={{ fontSize: 12, color: '#475467' }}>Correo de Angela</label><input value={correo} onChange={e => setCorreo(e.target.value)} placeholder="angela@..." style={{ ...inp, width: 260 }} /><span style={{ fontSize: 11, color: '#667085' }}>Se recuerda en este navegador. El correo se abre ya redactado; el Excel se adjunta a mano.</span></div>
           {lotes.length === 0 ? <p style={{ fontSize: 13, color: '#667085' }}>Todavía no hay lotes.</p> : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead><tr><th style={th}>Lote</th><th style={th}>Fecha</th><th style={th}>Facturas</th><th style={{ ...th, textAlign: 'right' }}>Total</th><th style={th}>Aún por pagar en Kame</th><th style={th} /></tr></thead>
-              <tbody>{lotes.map(l => { const p = pendientesDeLote(l); return (
-                <tr key={l.id}><td style={td}><b>N° {l.numero}</b>{l.nota && <span style={{ color: '#667085', fontSize: 11 }}> · {l.nota}</span>}</td><td style={td}>{new Date(l.creado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' })}</td><td style={td}>{l.n}</td><td style={der}>{$(l.total)}</td>
+              <thead><tr><th style={th}>Lote</th><th style={th}>Estado</th><th style={th}>Fecha</th><th style={th}>Facturas</th><th style={{ ...th, textAlign: 'right' }}>Total</th><th style={th}>Aún por pagar en Kame</th><th style={th} /></tr></thead>
+              <tbody>{lotes.map(l => { const p = pendientesDeLote(l); const borr = l.estado === 'borrador'; return (
+                <tr key={l.id} style={{ background: borr ? '#fffcf0' : undefined }}><td style={td}><b>N° {l.numero}</b>{l.nota && <span style={{ color: '#667085', fontSize: 11 }}> · {l.nota}</span>}</td>
+                  <td style={td}><span style={{ fontSize: 11, borderRadius: 10, padding: '1px 8px', background: borr ? '#fef7e0' : '#e6f4ea', color: borr ? '#986a00' : '#137333' }}>{borr ? 'Borrador' : 'Cerrado'}</span></td>
+                  <td style={td}>{new Date(l.cerrado_en || l.creado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' })}</td><td style={td}>{l.n}</td><td style={der}>{$(l.total)}</td>
                   <td style={td}>{p === 0 ? <span style={{ color: '#137333' }}>✓ todas pagadas</span> : <span style={{ color: '#b54708' }}>{p} de {l.n} pendientes</span>}</td>
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}><button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => reDescargar(l)}>Excel</button> <button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => abrirCorreo(l.items, l.numero, l.nota || '')}>Correo</button></td></tr>) })}</tbody>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                    {borr ? <button style={{ ...btn(true), padding: '4px 10px' }} onClick={() => { setMsg(''); setLoteId(l.id) }}>Editar</button> : <button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => reDescargar(l)}>Excel</button>} {!borr && <button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => abrirCorreo(l.items, l.numero, l.nota || '')}>Correo</button>} {!borr && <button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => reabrir(l)}>Reabrir</button>} <button style={{ ...btn(false), padding: '4px 10px', color: '#b42318' }} onClick={() => eliminarLote(l)}>Eliminar</button></td></tr>) })}</tbody>
             </table>)}
         </div></div>)}
+
+      {loteId && (() => { const l = lotes.find(x => x.id === loteId); if (!l) return null
+        const its = l.items || []; const pagadas = its.filter(i => !porClave.has(i.clave)).length
+        return (
+        <div style={modalBase} onClick={() => setLoteId(null)}><div style={modalCaja} onClick={e => e.stopPropagation()}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3 style={{ margin: 0, fontSize: 17 }}>Editar borrador N° {l.numero}</h3><button style={btn(false)} onClick={() => setLoteId(null)}>Cerrar ventana</button></div>
+          <p style={{ fontSize: 12, color: '#667085', margin: '4px 0 10px' }}>Quita facturas, agrega las que tengas seleccionadas en la lista y cierra el lote cuando Finanzas esté listo.</p>
+          <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr><th style={th}>Factura</th><th style={th}>Proveedor</th><th style={th}>Vence</th><th style={{ ...th, textAlign: 'right' }}>Monto</th><th style={th}>Centro de costo</th><th style={th} /></tr></thead>
+            <tbody>{its.map(i => { const d = porClave.get(i.clave); const it = d ? itemDe(d) : i
+              return <tr key={i.clave} style={{ opacity: d ? 1 : 0.5 }}><td style={td}>{it.documento} {it.folio}{!d && <span style={{ fontSize: 10, color: '#137333' }}> · ya pagada en Kame</span>}</td><td style={td}>{it.proveedor}</td><td style={td}>{fecha(it.vence)}</td><td style={der}>{$(it.monto)}</td><td style={{ ...td, color: '#667085' }}>{it.centro}</td><td style={td}><button style={{ ...btn(false), padding: '2px 8px', fontSize: 11 }} onClick={() => quitarDeLote(l, i.clave)}>Quitar</button></td></tr> })}
+              <tr><td style={td} colSpan={3}><b>TOTAL</b></td><td style={{ ...der, fontSize: 15 }}><b>{$(totalDe(its.filter(i => porClave.has(i.clave)).map(i => itemDe(porClave.get(i.clave)!))))}</b></td><td style={td} colSpan={2} /></tr></tbody>
+          </table></div>
+          {its.length === 0 && <p style={{ fontSize: 13, color: '#667085' }}>El borrador está vacío. Selecciona facturas en la lista y agrégalas aquí.</p>}
+          {pagadas > 0 && <p style={{ fontSize: 12, color: '#137333' }}>{pagadas} factura(s) ya figuran pagadas en Kame; al cerrar el lote saldrán solas.</p>}
+          <div style={{ marginTop: 8 }}><label style={{ fontSize: 12, color: '#475467' }}>Nota</label><br /><input defaultValue={l.nota || ''} onBlur={e => { if ((e.target.value.trim() || null) !== (l.nota || null)) guardarLote(l, { nota: e.target.value.trim() || null }) }} placeholder="Nota para Angela" style={{ ...inp, width: '100%', boxSizing: 'border-box' }} /></div>
+          {msg && <p style={{ fontSize: 12, color: msg.startsWith('No se') ? '#b42318' : '#137333' }}>{msg}</p>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+            <button style={btn(true)} onClick={() => cerrarBorrador(l)}>Cerrar lote y descargar Excel</button>
+            <button style={btn(false, itemsSel.length === 0)} disabled={itemsSel.length === 0} onClick={() => sumarSeleccion(l)}>Agregar las {itemsSel.length} seleccionadas</button>
+            <button style={btn(false)} onClick={() => reDescargar(l)}>Descargar Excel (borrador)</button>
+            <button style={{ ...btn(false), color: '#b42318' }} onClick={() => eliminarLote(l)}>Eliminar lote</button>
+          </div>
+        </div></div>) })()}
 
       {rutFicha && fichaDatos && (
         <div style={modalBase} onClick={() => setRutFicha(null)}><div style={{ ...modalCaja, width: 'min(760px, 100%)' }} onClick={e => e.stopPropagation()}>

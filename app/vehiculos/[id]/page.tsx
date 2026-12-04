@@ -8,6 +8,7 @@ import { useUsuarioActual } from '@/lib/useUsuarioActual'
 import { generarCertificadoOperatividad } from '@/lib/generarCertificadoOperatividad'
 import { generarChecklistPDF } from '@/lib/generarChecklistPDF'
 import { generarProgramaMantencion } from '@/lib/generarProgramaMantencion'
+import { estadoMantencion, COLOR_NIVEL, fechaCorta } from '@/lib/vehiculosMantencion'
 import { abrirVentanaPDF, entregarPDF } from '@/lib/abrirPDF'
 
 const VERDE = '#137333'
@@ -458,6 +459,8 @@ export default function DetalleVehiculo() {
   const [tallerMant, setTallerMant] = useState('')
   const [costoMant, setCostoMant] = useState('')
   const [kmMant, setKmMant] = useState('')
+  const [proxKmMant, setProxKmMant] = useState('')
+  const [proxFechaMant, setProxFechaMant] = useState('')
   const [archivoMant, setArchivoMant] = useState<File | null>(null)
   const [guardandoMant, setGuardandoMant] = useState(false)
 
@@ -472,11 +475,21 @@ export default function DetalleVehiculo() {
     const { error } = await supabase.from('vehiculo_mantenciones').insert({
       vehiculo_id: id, fecha: fechaMant, tipo: tipoMant, descripcion: descMant.trim(),
       taller: tallerMant.trim() || null, costo: costoMant ? Number(costoMant) : null,
-      kilometraje: kmMant ? Number(kmMant) : null, archivo_url, archivo_nombre
+      kilometraje: kmMant ? Number(kmMant) : null, archivo_url, archivo_nombre,
+      proxima_km: proxKmMant ? Number(proxKmMant) : null, proxima_fecha: proxFechaMant || null
     })
+    // Los km/horas actuales informados también quedan como lectura del vehículo (si es la más reciente, actualiza la lectura actual)
+    if (!error && kmMant) {
+      const valor = Number(kmMant)
+      const { error: eLec } = await supabase.from('vehiculo_lecturas').insert({ vehiculo_id: id, valor, fecha: fechaMant, registrado_por: usuario?.nombre })
+      if (!eLec) {
+        const masReciente = lecturas.length === 0 || fechaMant >= lecturas[lecturas.length - 1].fecha
+        if (masReciente) await supabase.from('vehiculos').update({ lectura_actual: valor }).eq('id', id)
+      }
+    }
     setGuardandoMant(false)
     if (error) { alert('No se pudo guardar: ' + error.message); return }
-    setDescMant(''); setTallerMant(''); setCostoMant(''); setKmMant(''); setArchivoMant(null)
+    setDescMant(''); setTallerMant(''); setCostoMant(''); setKmMant(''); setProxKmMant(''); setProxFechaMant(''); setArchivoMant(null)
     cargar()
   }
 
@@ -488,6 +501,8 @@ export default function DetalleVehiculo() {
   const [eTallerMant, setETallerMant] = useState('')
   const [eCostoMant, setECostoMant] = useState('')
   const [eKmMant, setEKmMant] = useState('')
+  const [eProxKmMant, setEProxKmMant] = useState('')
+  const [eProxFechaMant, setEProxFechaMant] = useState('')
   const [eArchivoMant, setEArchivoMant] = useState<File | null>(null)
   const [eArrastrandoMant, setEArrastrandoMant] = useState(false)
   const [guardandoEdicionMant, setGuardandoEdicionMant] = useState(false)
@@ -496,7 +511,7 @@ export default function DetalleVehiculo() {
   const iniciarEdicionMant = (m: any) => {
     setEditandoMantId(m.id)
     setEFechaMant(m.fecha); setETipoMant(m.tipo || 'preventiva'); setEDescMant(m.descripcion || '')
-    setETallerMant(m.taller || ''); setECostoMant(m.costo ?? ''); setEKmMant(m.kilometraje ?? '')
+    setETallerMant(m.taller || ''); setECostoMant(m.costo ?? ''); setEKmMant(m.kilometraje ?? ''); setEProxKmMant(m.proxima_km ?? ''); setEProxFechaMant(m.proxima_fecha ?? '')
     setEArchivoMant(null)
   }
 
@@ -511,7 +526,8 @@ export default function DetalleVehiculo() {
     const { error } = await supabase.from('vehiculo_mantenciones').update({
       fecha: eFechaMant, tipo: eTipoMant, descripcion: eDescMant.trim(),
       taller: eTallerMant.trim() || null, costo: eCostoMant !== '' ? Number(eCostoMant) : null,
-      kilometraje: eKmMant !== '' ? Number(eKmMant) : null, archivo_url, archivo_nombre
+      kilometraje: eKmMant !== '' ? Number(eKmMant) : null, archivo_url, archivo_nombre,
+      proxima_km: eProxKmMant !== '' ? Number(eProxKmMant) : null, proxima_fecha: eProxFechaMant || null
     }).eq('id', m.id)
     setGuardandoEdicionMant(false)
     if (error) { alert('No se pudo guardar: ' + error.message); return }
@@ -844,6 +860,15 @@ export default function DetalleVehiculo() {
       {/* MANTENCIONES */}
       {tab === 'Mantenciones' && (
         <div>
+          {(() => { const est = estadoMantencion(vehiculo, mantenciones); const c = est ? COLOR_NIVEL[est.nivel] : null
+            return (
+              <div style={{background: c ? c.fondo : '#f1f3f4', borderRadius:'12px', padding:'14px 16px', marginBottom:'1rem'}}>
+                <p style={{fontSize:'12px',color:'#667085',margin:'0 0 4px'}}>Estado de mantención</p>
+                <p style={{fontSize:'15px',fontWeight:'700',margin:'0 0 4px',color: c ? c.texto : '#555'}}>{est && c ? c.etiqueta : 'Sin próxima mantención registrada'}</p>
+                <p style={{fontSize:'13px',margin:'0',color:'#333'}}>
+                  {est ? <>Actual: <b>{Number(vehiculo.lectura_actual).toLocaleString('es-CL')} {vehiculo.tipo_medicion}</b>{est.proximaLectura != null && <> · próxima a los <b>{est.proximaLectura.toLocaleString('es-CL')} {est.unidad}</b></>}{est.proximaFecha && <> · fecha <b>{fechaCorta(est.proximaFecha)}</b></>} · {est.texto}</> : 'Al guardar una mantención, indica «Próxima mantención» para activar la alarma.'}
+                </p>
+              </div>) })()}
           <div style={{background:'#fff',border:'0.5px solid #e0e0e0',borderRadius:'12px',padding:'16px',marginBottom:'1rem'}}>
             <p style={{fontSize:'14px',fontWeight:'700',margin:'0 0 10px'}}>+ Nueva mantención</p>
             <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px',marginBottom:'10px'}}>
@@ -862,7 +887,12 @@ export default function DetalleVehiculo() {
             <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'10px',marginBottom:'10px'}}>
               <div><label style={{fontSize:'13px',color:'#555',display:'block',marginBottom:'4px'}}>Taller</label><input value={tallerMant} onChange={e=>setTallerMant(e.target.value)} style={inputStyle}/></div>
               <div><label style={{fontSize:'13px',color:'#555',display:'block',marginBottom:'4px'}}>Costo</label><input type="number" value={costoMant} onChange={e=>setCostoMant(e.target.value)} style={inputStyle}/></div>
-              <div><label style={{fontSize:'13px',color:'#555',display:'block',marginBottom:'4px'}}>{vehiculo.tipo_medicion} en ese momento</label><input type="number" value={kmMant} onChange={e=>setKmMant(e.target.value)} style={inputStyle}/></div>
+              <div><label style={{fontSize:'13px',color:'#555',display:'block',marginBottom:'4px'}}>{vehiculo.tipo_medicion === 'horas' ? 'Horas actuales' : 'Km actuales'}</label><input type="number" value={kmMant} onChange={e=>setKmMant(e.target.value)} style={inputStyle}/></div>
+            </div>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px',marginBottom:'10px',background:'#f0f4ff',borderRadius:'10px',padding:'10px'}}>
+              <div><label style={{fontSize:'13px',color:'#1B4F9C',fontWeight:600,display:'block',marginBottom:'4px'}}>Próxima mantención a los ({vehiculo.tipo_medicion === 'horas' ? 'horas' : 'km'})</label><input type="number" value={proxKmMant} onChange={e=>setProxKmMant(e.target.value)} placeholder={kmMant ? `Ej: ${(Number(kmMant) + (vehiculo.tipo_medicion === 'horas' ? 250 : 10000)).toLocaleString('es-CL')}` : ''} style={inputStyle}/></div>
+              <div><label style={{fontSize:'13px',color:'#1B4F9C',fontWeight:600,display:'block',marginBottom:'4px'}}>o en la fecha (opcional)</label><input type="date" value={proxFechaMant} onChange={e=>setProxFechaMant(e.target.value)} style={inputStyle}/></div>
+              <p style={{gridColumn:'1 / -1',fontSize:'11px',color:'#667085',margin:'0'}}>Con esto el sistema avisa en la lista de vehículos cuando la mantención esté cerca o vencida.</p>
             </div>
             <label style={{fontSize:'13px',color:'#555',display:'block',marginBottom:'4px'}}>Adjuntar boleta/orden de trabajo (opcional)</label>
             {zonaArchivo(archivoMant, setArchivoMant, false, ()=>{}, inputArchivoMantRef, 'file-mant')}
@@ -893,7 +923,11 @@ export default function DetalleVehiculo() {
                       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'10px',marginBottom:'10px'}}>
                         <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>Taller</label><input value={eTallerMant} onChange={e=>setETallerMant(e.target.value)} style={inputStyle}/></div>
                         <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>Costo</label><input type="number" value={eCostoMant} onChange={e=>setECostoMant(e.target.value)} style={inputStyle}/></div>
-                        <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>{vehiculo.tipo_medicion}</label><input type="number" value={eKmMant} onChange={e=>setEKmMant(e.target.value)} style={inputStyle}/></div>
+                        <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>{vehiculo.tipo_medicion === 'horas' ? 'Horas actuales' : 'Km actuales'}</label><input type="number" value={eKmMant} onChange={e=>setEKmMant(e.target.value)} style={inputStyle}/></div>
+                      </div>
+                      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px',marginBottom:'10px'}}>
+                        <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>Próxima mantención ({vehiculo.tipo_medicion === 'horas' ? 'horas' : 'km'})</label><input type="number" value={eProxKmMant} onChange={e=>setEProxKmMant(e.target.value)} style={inputStyle}/></div>
+                        <div><label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>Próxima mantención (fecha)</label><input type="date" value={eProxFechaMant} onChange={e=>setEProxFechaMant(e.target.value)} style={inputStyle}/></div>
                       </div>
                       <label style={{fontSize:'12px',color:'#555',display:'block',marginBottom:'4px'}}>Reemplazar archivo (opcional, si no subes uno se mantiene el actual)</label>
                       {zonaArchivo(eArchivoMant, setEArchivoMant, eArrastrandoMant, setEArrastrandoMant, inputArchivoEditarMantRef, `file-editar-mant-${m.id}`)}
@@ -912,6 +946,7 @@ export default function DetalleVehiculo() {
                       </div>
                       <p style={{fontSize:'13px',margin:'0 0 4px'}}>{m.descripcion}</p>
                       <p style={{fontSize:'11px',color:'#666',margin:'0'}}>{[m.taller, m.costo ? `$${Number(m.costo).toLocaleString('es-CL')}` : null, m.kilometraje ? `${Number(m.kilometraje).toLocaleString('es-CL')} ${vehiculo.tipo_medicion}` : null].filter(Boolean).join(' · ')}</p>
+                      {(m.proxima_km != null || m.proxima_fecha) && <p style={{fontSize:'11px',color:'#1B4F9C',fontWeight:600,margin:'2px 0 0'}}>Próxima mantención: {[m.proxima_km != null ? `${Number(m.proxima_km).toLocaleString('es-CL')} ${vehiculo.tipo_medicion}` : null, m.proxima_fecha ? fechaCorta(String(m.proxima_fecha).slice(0,10)) : null].filter(Boolean).join(' · ')}</p>}
                       {m.archivo_url && <a href={m.archivo_url} target="_blank" rel="noopener noreferrer" style={{fontSize:'11px',color:AZUL,textDecoration:'none'}}>📎 {m.archivo_nombre || 'Ver archivo'}</a>}
                       {esAdmin && (
                         <div style={{display:'flex',gap:'12px',marginTop:'8px'}}>

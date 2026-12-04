@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { AZUL, fondoPagina } from '@/lib/theme'
 import { useUsuarioActual } from '@/lib/useUsuarioActual'
+import { estadoMantencion, COLOR_NIVEL } from '@/lib/vehiculosMantencion'
 
 export default function Vehiculos() {
   const { usuario, cargando: cargandoUsuario } = useUsuarioActual()
@@ -13,6 +14,7 @@ export default function Vehiculos() {
   const [vehiculos, setVehiculos] = useState<any[]>([])
   const [ubicaciones, setUbicaciones] = useState<any[]>([])
   const [documentos, setDocumentos] = useState<any[]>([])
+  const [mantenciones, setMantenciones] = useState<any[]>([])
   const [tiposVehiculo, setTiposVehiculo] = useState<any[]>([])
   const [cargando, setCargando] = useState(true)
 
@@ -51,7 +53,8 @@ export default function Vehiculos() {
       supabase.from('ubicaciones').select('*').eq('activa', true).order('tipo').order('nombre'),
       supabase.from('vehiculo_documentos').select('*, vehiculos(patente, codigo_interno, tipo)').order('fecha_vencimiento'),
       supabase.from('vehiculo_tipos').select('*').order('nombre'),
-    ]).then(([{data: vs, error: e1}, {data: ubs, error: e2}, {data: docs, error: e3}, {data: tvs, error: e4}]) => {
+      supabase.from('vehiculo_mantenciones').select('vehiculo_id, fecha, created_at, proxima_km, proxima_fecha'),
+    ]).then(([{data: vs, error: e1}, {data: ubs, error: e2}, {data: docs, error: e3}, {data: tvs, error: e4}, {data: mants}]) => {
       if (e1) console.error('Error vehiculos:', e1.message)
       if (e2) console.error('Error ubicaciones:', e2.message)
       if (e3) console.error('Error documentos:', e3.message)
@@ -60,6 +63,7 @@ export default function Vehiculos() {
       setUbicaciones(ubs || [])
       setDocumentos(docs || [])
       setTiposVehiculo(tvs || [])
+      setMantenciones(mants || [])
       setCargando(false)
     })
   }
@@ -134,6 +138,11 @@ export default function Vehiculos() {
     return `${d}-${m}-${y}`
   }
 
+  const estadoMantDe = (v: any) => estadoMantencion(v, mantenciones.filter(m => m.vehiculo_id === v.id))
+  const alertasMant = vehiculos.filter(v => v.estado !== 'fuera_servicio').map(v => ({ v, est: estadoMantDe(v) }))
+    .filter((x): x is { v: any, est: NonNullable<ReturnType<typeof estadoMantencion>> } => !!x.est && x.est.nivel !== 'ok')
+    .sort((a, b) => (a.est.nivel === 'vencida' ? 0 : 1) - (b.est.nivel === 'vencida' ? 0 : 1))
+
   const vehiculosFiltrados = vehiculos
     .filter(v => !filtroUbicacion || v.ubicacion_id === filtroUbicacion)
     .filter(v => !filtroEstado || v.estado === filtroEstado)
@@ -189,6 +198,22 @@ export default function Vehiculos() {
                     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',fontSize:'12px',padding:'8px 10px',borderRadius:'8px',background: new Date(d.fecha_vencimiento) < hoy ? '#fce8e6' : '#fef7e0'}}>
                       <span style={{color:'#333'}}>{d.vehiculos?.tipo} · {d.vehiculos?.patente || d.vehiculos?.codigo_interno} · {d.tipo_documento}</span>
                       <span style={{fontWeight:'600',color: new Date(d.fecha_vencimiento) < hoy ? '#c5221f' : '#986a00'}}>{formatFecha(d.fecha_vencimiento)}</span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {alertasMant.length > 0 && (
+            <div style={{background:'#fff',borderRadius:'14px',padding:'14px 16px',marginBottom:'1.25rem',boxShadow:'0 1px 2px rgba(16,24,40,0.04), 0 8px 24px rgba(16,24,40,0.06)'}}>
+              <p style={{fontSize:'13px',fontWeight:'700',margin:'0 0 8px'}}>🔧 Alertas de mantención</p>
+              <div style={{display:'grid',gap:'6px'}}>
+                {alertasMant.map(a => (
+                  <Link key={a.v.id} href={`/vehiculos/${a.v.id}?tab=Mantenciones`} style={{textDecoration:'none'}}>
+                    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'8px',fontSize:'12px',padding:'8px 10px',borderRadius:'8px',background:COLOR_NIVEL[a.est.nivel].fondo}}>
+                      <span style={{color:'#333'}}>{a.v.tipo} · {a.v.patente || a.v.codigo_interno}</span>
+                      <span style={{fontWeight:'600',color:COLOR_NIVEL[a.est.nivel].texto,textAlign:'right'}}>{COLOR_NIVEL[a.est.nivel].etiqueta} · {a.est.texto}</span>
                     </div>
                   </Link>
                 ))}
@@ -344,6 +369,7 @@ export default function Vehiculos() {
                 const docsVehiculo = documentos.filter(d => d.vehiculo_id === v.id)
                 const tieneVencido = docsVehiculo.some(d => new Date(d.fecha_vencimiento) < hoy)
                 const tienePorVencer = docsVehiculo.some(d => { const f = new Date(d.fecha_vencimiento); return f >= hoy && f <= en30dias })
+                const estM = estadoMantDe(v)
                 return (
                   <Link key={v.id} href={`/vehiculos/${v.id}`} style={{textDecoration:'none'}}>
                     <div className="tile" style={{background: v.propiedad === 'tercero' ? '#FEF7E0' : '#fff',border:'1px solid #e2e6ed',borderRadius:'12px',padding:'12px 16px',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
@@ -358,6 +384,7 @@ export default function Vehiculos() {
                       <div style={{display:'flex',alignItems:'center',gap:'6px'}}>
                         {tieneVencido && <span title="Documento vencido" style={{fontSize:'11px',padding:'2px 8px',borderRadius:'20px',background:'#fce8e6',color:'#c5221f'}}>Vencido</span>}
                         {!tieneVencido && tienePorVencer && <span title="Documento por vencer" style={{fontSize:'11px',padding:'2px 8px',borderRadius:'20px',background:'#fef7e0',color:'#986a00'}}>Por vencer</span>}
+                        {estM && estM.nivel !== 'ok' && <span title={estM.texto} style={{fontSize:'11px',padding:'2px 8px',borderRadius:'20px',background:COLOR_NIVEL[estM.nivel].fondo,color:COLOR_NIVEL[estM.nivel].texto}}>{estM.nivel === 'vencida' ? 'Mantención vencida' : 'Mantención próxima'}</span>}
                         {v.estado === 'fuera_servicio' && <span style={{fontSize:'11px',padding:'2px 8px',borderRadius:'20px',background:'#f1f3f4',color:'#666'}}>Fuera de servicio</span>}
                       </div>
                     </div>

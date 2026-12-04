@@ -91,7 +91,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   type Doc = { clave: string, rut: string, razon: string | null, documento: string, folio: number, fecha: string | null, vence: string | null, saldo: number, total: number, pagado: number, sincronizado_en: string, direccion?: string | null, condicion?: string | null }
   type Lote = { id: string, numero: number, creado_en: string, cerrado_en: string | null, estado: string, creado_por: string | null, total: number, n: number, nota: string | null, items: ItemPago[] }
   const [docs, setDocs] = useState<Doc[]>([]); const [cargando, setCargando] = useState(true)
-  const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null }>>({})
+  const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null, cupo: number | null }>>({})
   const [notas, setNotas] = useState<Record<string, string>>({}); const [lotes, setLotes] = useState<Lote[]>([])
   const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
   const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState('')
@@ -100,19 +100,19 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const [loteId, setLoteId] = useState<string | null>(null); const [destino, setDestino] = useState('')
   const [modal, setModal] = useState<'resumen' | 'lotes' | null>(null); const [rutFicha, setRutFicha] = useState<string | null>(null)
   const [notaLote, setNotaLote] = useState(''); const [correo, setCorreo] = useState(''); const [guardando, setGuardando] = useState(false); const [msg, setMsg] = useState('')
-  const [fPlazo, setFPlazo] = useState(''); const [fCond, setFCond] = useState(''); const [fNota, setFNota] = useState(''); const [fMsg, setFMsg] = useState('')
+  const [fCupo, setFCupo] = useState(''); const [fPlazo, setFPlazo] = useState(''); const [fCond, setFCond] = useState(''); const [fNota, setFNota] = useState(''); const [fMsg, setFMsg] = useState('')
 
   const cargar = useCallback(async () => {
     setCargando(true)
     const [d, a, f, n, l] = await Promise.all([
       traerTodo('fin_cxp', '*', 'clave'),
       traerTodo('fin_asientos', 'kame_id,doc_rut,doc_folio,unidad_id,unidad_texto,cuenta,nombre_cuenta,debe,haber,fecha,doc_nombre', 'kame_id'),
-      supabase.from('fin_proveedor_ficha').select('rut,plazo_dias,condiciones'),
+      supabase.from('fin_proveedor_ficha').select('rut,plazo_dias,condiciones,cupo_credito'),
       supabase.from('fin_proveedor_notas').select('clave,nota'),
       supabase.from('fin_pago_lotes').select('*').order('creado_en', { ascending: false }).limit(60),
     ])
     setDocs(d as Doc[]); setAsientos(a)
-    setFicha(Object.fromEntries((f.data || []).map((x: any) => [x.rut, { plazo_dias: x.plazo_dias, condiciones: x.condiciones }])))
+    setFicha(Object.fromEntries((f.data || []).map((x: any) => [x.rut, { plazo_dias: x.plazo_dias, condiciones: x.condiciones, cupo: x.cupo_credito != null ? Number(x.cupo_credito) : null }])))
     setNotas(Object.fromEntries((n.data || []).map((x: any) => [x.clave, x.nota])))
     setLotes((l.data || []) as Lote[]); setCargando(false)
   }, [])
@@ -217,16 +217,16 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const pendientesDeLote = (l: Lote) => (l.items || []).filter(i => porClave.has(i.clave)).length
 
   // ── Ficha del proveedor ──
-  const abrirFicha = (rut: string) => { setRutFicha(rut); setFPlazo(ficha[rut]?.plazo_dias != null ? String(ficha[rut].plazo_dias) : ''); setFCond(ficha[rut]?.condiciones || ''); setFNota(notas[rut] || ''); setFMsg('') }
+  const abrirFicha = (rut: string) => { setRutFicha(rut); setFPlazo(ficha[rut]?.plazo_dias != null ? String(ficha[rut].plazo_dias) : ''); setFCupo(ficha[rut]?.cupo != null ? String(Math.round(ficha[rut].cupo!)) : ''); setFCond(ficha[rut]?.condiciones || ''); setFNota(notas[rut] || ''); setFMsg('') }
   const guardarFicha = async () => {
     if (!rutFicha) return
     const nombre = docs.find(d => d.rut === rutFicha)?.razon || rutFicha
     const plazo = fPlazo.trim() === '' ? null : Math.max(0, Math.min(365, Math.round(Number(fPlazo))))
     if (plazo !== null && Number.isNaN(plazo)) { setFMsg('El plazo debe ser un número de días.'); return }
-    const e1 = (await supabase.from('fin_proveedor_ficha').upsert({ rut: rutFicha, plazo_dias: plazo, condiciones: fCond.trim() || null, actualizado_en: new Date().toISOString() })).error
+    const e1 = (await supabase.from('fin_proveedor_ficha').upsert({ rut: rutFicha, plazo_dias: plazo, condiciones: fCond.trim() || null, cupo_credito: fCupo.trim() === '' ? null : Number(fCupo), actualizado_en: new Date().toISOString() })).error
     const e2 = (fNota.trim() ? await supabase.from('fin_proveedor_notas').upsert({ clave: rutFicha, proveedor: nombre, nota: fNota.trim(), actualizado_en: new Date().toISOString() }) : await supabase.from('fin_proveedor_notas').delete().eq('clave', rutFicha)).error
     if (e1 || e2) { setFMsg('No se pudo guardar: ' + (e1?.message || e2?.message)); return }
-    setFicha(p => ({ ...p, [rutFicha]: { plazo_dias: plazo, condiciones: fCond.trim() || null } })); setNotas(p => { const n = { ...p }; if (fNota.trim()) n[rutFicha] = fNota.trim(); else delete n[rutFicha]; return n })
+    setFicha(p => ({ ...p, [rutFicha]: { plazo_dias: plazo, condiciones: fCond.trim() || null, cupo: fCupo.trim() === '' ? null : Number(fCupo) } })); setNotas(p => { const n = { ...p }; if (fNota.trim()) n[rutFicha] = fNota.trim(); else delete n[rutFicha]; return n })
     setFMsg('Guardado ✓')
   }
   const fichaDatos = useMemo(() => {
@@ -236,9 +236,10 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
     ls.forEach((a: any) => { const m = Number(a.debe || 0) - Number(a.haber || 0); const k = a.nombre_cuenta || a.cuenta; const o = porCuenta.get(k) || { n: 0, t: 0 }; o.n++; o.t += m; porCuenta.set(k, o); total += m
       const c = (a.unidad_id && nombresU.get(a.unidad_id)) || a.unidad_texto; if (c) centros.add(c); if (a.doc_folio) folios.add(a.doc_folio); if (a.fecha) { if (!ini || a.fecha < ini) ini = a.fecha; if (!fin || a.fecha > fin) fin = a.fecha } })
     const pend = docs.filter(d => d.rut === rutFicha && d.saldo > 0.5)
+    const aFavorProv = -docs.filter(d => d.rut === rutFicha && d.saldo < -0.5).reduce((t, d) => t + d.saldo, 0)
     const ref = docs.find(d => d.rut === rutFicha)
-    return { cuentas: [...porCuenta.entries()].sort((a, b) => b[1].t - a[1].t), centros: [...centros].sort(), documentos: folios.size, total, ini, fin, pend, razon: ref?.razon || ls[0]?.doc_nombre || rutFicha, direccion: ref?.direccion || null, condicionKame: ref?.condicion || null }
-  }, [rutFicha, asientos, docs, nombresU])
+    return { cuentas: [...porCuenta.entries()].sort((a, b) => b[1].t - a[1].t), centros: [...centros].sort(), documentos: folios.size, total, ini, fin, pend, razon: ref?.razon || ls[0]?.doc_nombre || rutFicha, aFavorProv, direccion: ref?.direccion || null, condicionKame: ref?.condicion || null }
+  }, [rutFicha, asientos, docs, nombresU, ficha])
 
   const Prov = ({ d }: { d: Doc }) => <span onClick={e => { e.stopPropagation(); abrirFicha(d.rut) }} title="Ver ficha del proveedor" style={{ cursor: 'pointer', color: AZUL, textDecoration: 'underline dotted' }}>{nombreProv(d)}</span>
   const fila = (d: Doc, conProv: boolean) => { const l = enLote.get(d.clave); const v = venceDe(d); const plazo = ficha[d.rut]?.plazo_dias
@@ -331,7 +332,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
             <tbody>{provs.map(p => { const ab = abierto === p.rut; const prox = p.docs.reduce((m: string | null, d) => { const v = venceDe(d); return !v ? m : (!m || v < m ? v : m) }, null)
               return [
                 <tr key={p.rut} onClick={() => setAbierto(ab ? null : p.rut)} style={{ cursor: 'pointer', background: ab ? '#f9fafb' : undefined }}>
-                  <td style={td}><b>{ab ? '▾' : '▸'} </b><b><Prov d={p.docs[0]} /></b> <span style={{ color: '#98a2b3', fontSize: 11 }}>{p.rut}</span>{notas[p.rut] && <span style={{ color: '#667085', fontSize: 11 }}> · {notas[p.rut]}</span>}</td><td style={td}>{p.docs.length}</td><td style={td}>{fecha(prox)} · {estado(prox)}</td><td style={der}><b>{$(suma(p.docs))}</b></td>
+                  <td style={td}><b>{ab ? '▾' : '▸'} </b><b><Prov d={p.docs[0]} /></b> <span style={{ color: '#98a2b3', fontSize: 11 }}>{p.rut}</span>{notas[p.rut] && <span style={{ color: '#667085', fontSize: 11 }}> · {notas[p.rut]}</span>}{ficha[p.rut]?.cupo ? (() => { const tot = suma(pendientes.filter(d => d.rut === p.rut)); const u = Math.round((tot / ficha[p.rut].cupo!) * 100); return <span title={`Cupo $${$(ficha[p.rut].cupo!)} · usado $${$(tot)}`} style={{ marginLeft: 8, fontSize: 10, borderRadius: 10, padding: '1px 7px', background: u >= 100 ? '#fce8e6' : u >= 80 ? '#fef7e0' : '#f0f4ff', color: u >= 100 ? '#c5221f' : u >= 80 ? '#986a00' : AZUL }}>cupo {u}%</span> })() : null}</td><td style={td}>{p.docs.length}</td><td style={td}>{fecha(prox)} · {estado(prox)}</td><td style={der}><b>{$(suma(p.docs))}</b></td>
                 </tr>,
                 ...(ab ? [<tr key={p.rut + 'd'}><td colSpan={4} style={{ padding: '0 0 8px 24px' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>{p.docs.map(d => fila(d, false))}</tbody></table></td></tr>] : [])]
             })}</tbody>
@@ -422,6 +423,29 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
           {fichaDatos.centros.length > 0 && <p style={{ fontSize: 12, color: '#475467', margin: '0 0 10px' }}><b>Centros de costo donde aparece:</b> {fichaDatos.centros.join(' · ')}</p>}
           <div style={{ borderTop: '1px solid #eaecf0', paddingTop: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Condiciones comerciales</div>
+            {(() => { const cupoGuardado = ficha[rutFicha]?.cupo ?? null
+              const vencido = suma(fichaDatos.pend.filter(d => { const v = venceDe(d); return v != null && v < hoy })); const total = suma(fichaDatos.pend); const vigente = total - vencido
+              if (cupoGuardado == null && !fichaDatos.pend.length) return null
+              const base = Math.max(cupoGuardado ?? 0, total, 1); const pct = (n: number) => `${Math.min(100, Math.max(0, (n / base) * 100))}%`
+              const usoPct = cupoGuardado ? Math.round((total / cupoGuardado) * 100) : null
+              return (
+              <div style={{ background: '#f9fafb', borderRadius: 10, padding: '10px 12px', margin: '0 0 10px' }}>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Línea de crédito{cupoGuardado != null ? ` · cupo $${$(cupoGuardado)}` : ' · sin cupo definido'}</div>
+                <div style={{ display: 'flex', height: 14, borderRadius: 7, overflow: 'hidden', background: '#e4e7ec' }}>
+                  <div title={`Vencido $${$(vencido)}`} style={{ width: pct(vencido), background: '#b42318' }} />
+                  <div title={`Vigente $${$(vigente)}`} style={{ width: pct(vigente), background: AZUL }} />
+                </div>
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, marginTop: 6 }}>
+                  <span><span style={{ color: '#b42318' }}>●</span> Vencido <b>${$(vencido)}</b></span>
+                  <span><span style={{ color: AZUL }}>●</span> Vigente <b>${$(vigente)}</b></span>
+                  <span>Usado <b>${$(total)}</b>{usoPct != null && <> ({usoPct}%)</>}</span>
+                  {cupoGuardado != null && <span style={{ color: cupoGuardado - total < 0 ? '#b42318' : '#137333', fontWeight: 600 }}>{cupoGuardado - total >= 0 ? `Disponible $${$(cupoGuardado - total)}` : `Excedido en $${$(total - cupoGuardado)}`}</span>}
+                </div>
+                {fichaDatos.aFavorProv > 0.5 && <div style={{ fontSize: 11, color: '#667085', marginTop: 4 }}>Este proveedor además tiene ${$(fichaDatos.aFavorProv)} de saldo a favor en Kame (no descontado arriba).</div>}
+              </div>) })()}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+              <label style={{ fontSize: 12 }}>Cupo máximo de crédito ($) <MontoInput value={fCupo} onChange={setFCupo} placeholder="Ej: 30.000.000" style={{ ...inp, width: 150, marginLeft: 6 }} /></label>
+            </div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
               <label style={{ fontSize: 12 }}>Plazo de crédito (días) <input type="number" min={0} max={365} value={fPlazo} onChange={e => setFPlazo(e.target.value)} placeholder="Ej: 30" style={{ ...inp, width: 90, marginLeft: 6 }} /></label>
               {fichaDatos.condicionKame && <span style={{ fontSize: 11, color: '#667085' }}>Condición en Kame: {fichaDatos.condicionKame}</span>}

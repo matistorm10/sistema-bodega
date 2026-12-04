@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { fondoPagina } from '@/lib/theme'
 import { useUsuarioActual } from '@/lib/useUsuarioActual'
 import { traerTodo } from '@/lib/operaciones'
+import { generarExcelPagos, descargarBlob, type ItemPago } from '@/lib/excelPagos'
 
 const AZUL = '#1B4F9C'
 const miles = (d: string) => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
@@ -87,50 +88,140 @@ export default function Finanzas() {
 
 // ───────────────────────── Por pagar (facturas de proveedores pendientes, con vencimiento) ─────────────────────────
 function PorPagar({ unidades }: { unidades: Unidad[] }) {
-  type Doc = { clave: string, rut: string, razon: string | null, documento: string, folio: number, fecha: string | null, vence: string | null, saldo: number, total: number, pagado: number, sincronizado_en: string }
-  const [docs, setDocs] = useState<Doc[]>([]); const [proy, setProy] = useState<Record<string, string>>({}); const [cargando, setCargando] = useState(true)
+  type Doc = { clave: string, rut: string, razon: string | null, documento: string, folio: number, fecha: string | null, vence: string | null, saldo: number, total: number, pagado: number, sincronizado_en: string, direccion?: string | null, condicion?: string | null }
+  type Lote = { id: string, numero: number, creado_en: string, creado_por: string | null, total: number, n: number, nota: string | null, items: ItemPago[] }
+  const [docs, setDocs] = useState<Doc[]>([]); const [cargando, setCargando] = useState(true)
+  const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null }>>({})
+  const [notas, setNotas] = useState<Record<string, string>>({}); const [lotes, setLotes] = useState<Lote[]>([])
   const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
-  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState('')
-  const [tramo, setTramo] = useState('')
+  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState('')
+  const [ocultarEnviadas, setOcultarEnviadas] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
-  useEffect(() => { (async () => {
+  const [modal, setModal] = useState<'resumen' | 'lotes' | null>(null); const [rutFicha, setRutFicha] = useState<string | null>(null)
+  const [notaLote, setNotaLote] = useState(''); const [correo, setCorreo] = useState(''); const [guardando, setGuardando] = useState(false); const [msg, setMsg] = useState('')
+  const [fPlazo, setFPlazo] = useState(''); const [fCond, setFCond] = useState(''); const [fNota, setFNota] = useState(''); const [fMsg, setFMsg] = useState('')
+
+  const cargar = useCallback(async () => {
     setCargando(true)
-    const [d, a] = await Promise.all([traerTodo('fin_cxp', '*', 'clave'), traerTodo('fin_asientos', 'kame_id,doc_rut,doc_folio,unidad_id,unidad_texto', 'kame_id')])
-    const nombres = new Map(unidades.map(u => [u.id, u.nombre])); const m: Record<string, Set<string>> = {}
-    a.forEach((x: any) => { if (!x.doc_rut || !x.doc_folio) return; const n = (x.unidad_id && nombres.get(x.unidad_id)) || x.unidad_texto; if (!n) return; const k = `${x.doc_rut}|${x.doc_folio}`; (m[k] = m[k] || new Set()).add(n) })
-    setProy(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].join(' / ')])))
-    setDocs(d as Doc[]); setCargando(false)
-  })() }, [unidades])
+    const [d, a, f, n, l] = await Promise.all([
+      traerTodo('fin_cxp', '*', 'clave'),
+      traerTodo('fin_asientos', 'kame_id,doc_rut,doc_folio,unidad_id,unidad_texto,cuenta,nombre_cuenta,debe,haber,fecha,doc_nombre', 'kame_id'),
+      supabase.from('fin_proveedor_ficha').select('rut,plazo_dias,condiciones'),
+      supabase.from('fin_proveedor_notas').select('clave,nota'),
+      supabase.from('fin_pago_lotes').select('*').order('creado_en', { ascending: false }).limit(60),
+    ])
+    setDocs(d as Doc[]); setAsientos(a)
+    setFicha(Object.fromEntries((f.data || []).map((x: any) => [x.rut, { plazo_dias: x.plazo_dias, condiciones: x.condiciones }])))
+    setNotas(Object.fromEntries((n.data || []).map((x: any) => [x.clave, x.nota])))
+    setLotes((l.data || []) as Lote[]); setCargando(false)
+  }, [])
+  useEffect(() => { cargar() }, [cargar])
+  // La selección se recuerda en este navegador para ir armándola durante el día
+  useEffect(() => { try { const g = localStorage.getItem('cxp_sel_v1'); if (g) setSel(new Set(JSON.parse(g))); const c = localStorage.getItem('cxp_correo_angela'); if (c) setCorreo(c) } catch {} }, [])
+  useEffect(() => { try { localStorage.setItem('cxp_sel_v1', JSON.stringify([...sel])) } catch {} }, [sel])
+  useEffect(() => { try { localStorage.setItem('cxp_correo_angela', correo) } catch {} }, [correo])
+
+  const nombresU = useMemo(() => new Map(unidades.map(u => [u.id, u.nombre])), [unidades])
+  const proy = useMemo(() => { const m: Record<string, Set<string>> = {}
+    asientos.forEach((x: any) => { if (!x.doc_rut || !x.doc_folio) return; const n = (x.unidad_id && nombresU.get(x.unidad_id)) || x.unidad_texto; if (!n) return; const k = `${x.doc_rut}|${x.doc_folio}`; (m[k] = m[k] || new Set()).add(n) })
+    return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].join(' / ')])) as Record<string, string> }, [asientos, nombresU])
   const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+  const sumaDias = (iso: string, n: number) => { const x = new Date(iso + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
+  // Vencimiento efectivo: si el proveedor tiene plazo de crédito, es emisión + plazo; si no, el que trae Kame
+  const venceDe = (d: Doc) => { const p = ficha[d.rut]?.plazo_dias; return p != null && d.fecha ? sumaDias(d.fecha, p) : d.vence }
   const dias = (v: string | null) => v ? Math.round((new Date(v + 'T00:00:00Z').getTime() - new Date(hoy + 'T00:00:00Z').getTime()) / 86400000) : null
   const bandaDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'vencido' : d <= 7 ? 'semana' : d <= 30 ? 'mes' : 'mas' }
+  const tramoDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'v' : d >= 56 ? 'mas' : 'w' + Math.floor(d / 7) }
   const proyDe = (d: Doc) => proy[`${d.rut}|${d.folio}`] || ''
+  const nombreProv = (d: Doc) => d.razon || d.rut
+  const enLote = useMemo(() => { const m = new Map<string, Lote>(); [...lotes].reverse().forEach(l => (l.items || []).forEach(i => m.set(i.clave, l))); return m }, [lotes])
   const pendientes = docs.filter(d => d.saldo > 0.5)
   const aFavor = docs.filter(d => d.saldo < -0.5)
   const q = busca.trim().toLowerCase()
-  const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)))
+  const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio} ${notas[d.rut] || ''}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)) && (!ocultarEnviadas || !enLote.has(d.clave)))
   const suma = (l: Doc[]) => l.reduce((t, d) => t + d.saldo, 0)
-  const porBanda = (b: string) => base.filter(d => bandaDe(d.vence) === b)
-  const tramoDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'v' : d >= 56 ? 'mas' : 'w' + Math.floor(d / 7) }
-  const lista = base.filter(d => (banda === 'todas' || bandaDe(d.vence) === banda) && (!tramo || tramoDe(d.vence) === tramo) && (!hasta || (d.vence || '9999') <= hasta)).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || b.saldo - a.saldo)
-  const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: d.razon || d.rut, docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista])
-  const selTotal = suma(lista.filter(d => sel.has(d.clave)))
+  const porBanda = (b: string) => base.filter(d => bandaDe(venceDe(d)) === b)
+  const lista = base.filter(d => (banda === 'todas' || bandaDe(venceDe(d)) === banda) && (!tramo || tramoDe(venceDe(d)) === tramo) && (!hasta || (venceDe(d) || '9999') <= hasta)).sort((a, b) => (venceDe(a) || '9999').localeCompare(venceDe(b) || '9999') || b.saldo - a.saldo)
+  const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: nombreProv(d), docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista]) // eslint-disable-line react-hooks/exhaustive-deps
+  const porClave = useMemo(() => new Map(pendientes.map(d => [d.clave, d])), [docs]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seleccionadas = [...sel].map(c => porClave.get(c)).filter((d): d is Doc => !!d)
+  const selTotal = suma(seleccionadas)
   const alternar = (c: string) => setSel(p => { const n = new Set(p); n.has(c) ? n.delete(c) : n.add(c); return n })
   const ult = docs.reduce((m, d) => d.sincronizado_en > m ? d.sincronizado_en : m, '')
   const nombresProy = [...new Set(Object.values(proy).flatMap(v => v.split(' / ')))].sort()
   const fecha = (v: string | null) => v ? v.split('-').reverse().join('-') : '—'
   const estado = (v: string | null) => { const d = dias(v); if (d === null) return <span style={{ color: '#667085' }}>sin vencimiento</span>; if (d < 0) return <span style={{ color: '#b42318', fontWeight: 600 }}>vencida hace {-d} d</span>; if (d === 0) return <span style={{ color: '#b54708', fontWeight: 600 }}>vence hoy</span>; return <span style={{ color: d <= 7 ? '#b54708' : '#667085' }}>en {d} d</span> }
   const bandas: [typeof banda, string, string][] = [['vencido', 'Vencido', '#b42318'], ['semana', 'Vence en 7 días', '#b54708'], ['mes', 'Entre 8 y 30 días', '#344054'], ['mas', 'Más adelante', '#344054'], ['sin', 'Sin vencimiento', '#667085']]
-  const fila = (d: Doc, conProv: boolean) => (
+
+  // ── Lote de pago ──
+  const itemDe = (d: Doc): ItemPago => ({ clave: d.clave, rut: d.rut, proveedor: nombreProv(d), documento: d.documento.toLowerCase(), folio: d.folio, emision: d.fecha, vence: venceDe(d), monto: d.saldo, centro: proyDe(d) || 'Sin centro de costo' })
+  const itemsSel = seleccionadas.map(itemDe)
+  const porCentroSel = useMemo(() => { const m = new Map<string, ItemPago[]>(); itemsSel.forEach(i => m.set(i.centro, [...(m.get(i.centro) || []), i])); return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])) }, [sel, docs, ficha, proy]) // eslint-disable-line react-hooks/exhaustive-deps
+  const textoCorreo = (items: ItemPago[], numero: number | null, nota: string) => {
+    const m = new Map<string, { n: number, t: number }>(); items.forEach(i => { const o = m.get(i.centro) || { n: 0, t: 0 }; o.n++; o.t += i.monto; m.set(i.centro, o) })
+    const tot = items.reduce((t, i) => t + i.monto, 0)
+    return `Hola Angela,\n\nEstas son las facturas aprobadas para pago${numero ? ` (lote N° ${numero})` : ''}: ${items.length} facturas por $${$(tot)}.\n\n` + [...m.entries()].map(([c, o]) => `• ${c}: ${o.n} facturas · $${$(o.t)}`).join('\n') + `\n\n${nota ? nota + '\n\n' : ''}El detalle va en el Excel adjunto. Cuando estén pagadas, por favor regístralas en Kame.\n\nGracias.`
+  }
+  const abrirCorreo = (items: ItemPago[], numero: number | null, nota: string) => {
+    const asunto = `Facturas aprobadas para pago${numero ? ` · lote ${numero}` : ''} · ${fecha(hoy)}`
+    window.location.href = `mailto:${encodeURIComponent(correo.trim())}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(textoCorreo(items, numero, nota))}`
+  }
+  const cerrarLote = async () => {
+    if (itemsSel.length === 0) return
+    setGuardando(true); setMsg('')
+    const { data: u } = await supabase.auth.getUser()
+    const { data, error } = await supabase.from('fin_pago_lotes').insert({ creado_por: u.user?.email || null, total: Math.round(selTotal), n: itemsSel.length, nota: notaLote.trim() || null, items: itemsSel }).select('*').single()
+    if (error || !data) { setGuardando(false); setMsg('No se pudo cerrar el lote: ' + (error?.message || '')); return }
+    const { blob, nombre } = await generarExcelPagos(itemsSel, { numero: data.numero, fecha: hoy, nota: notaLote.trim() || null })
+    descargarBlob(blob, nombre)
+    setSel(new Set()); setNotaLote(''); setGuardando(false); setModal('lotes')
+    setMsg(`Lote N° ${data.numero} cerrado: ${data.n} facturas por $${$(data.total)}. Se descargó el Excel; ahora puedes preparar el correo para Angela.`)
+    cargar()
+  }
+  const reDescargar = async (l: Lote) => { const { blob, nombre } = await generarExcelPagos(l.items, { numero: l.numero, fecha: l.creado_en.slice(0, 10), nota: l.nota }); descargarBlob(blob, nombre) }
+  const pendientesDeLote = (l: Lote) => (l.items || []).filter(i => porClave.has(i.clave)).length
+
+  // ── Ficha del proveedor ──
+  const abrirFicha = (rut: string) => { setRutFicha(rut); setFPlazo(ficha[rut]?.plazo_dias != null ? String(ficha[rut].plazo_dias) : ''); setFCond(ficha[rut]?.condiciones || ''); setFNota(notas[rut] || ''); setFMsg('') }
+  const guardarFicha = async () => {
+    if (!rutFicha) return
+    const nombre = docs.find(d => d.rut === rutFicha)?.razon || rutFicha
+    const plazo = fPlazo.trim() === '' ? null : Math.max(0, Math.min(365, Math.round(Number(fPlazo))))
+    if (plazo !== null && Number.isNaN(plazo)) { setFMsg('El plazo debe ser un número de días.'); return }
+    const e1 = (await supabase.from('fin_proveedor_ficha').upsert({ rut: rutFicha, plazo_dias: plazo, condiciones: fCond.trim() || null, actualizado_en: new Date().toISOString() })).error
+    const e2 = (fNota.trim() ? await supabase.from('fin_proveedor_notas').upsert({ clave: rutFicha, proveedor: nombre, nota: fNota.trim(), actualizado_en: new Date().toISOString() }) : await supabase.from('fin_proveedor_notas').delete().eq('clave', rutFicha)).error
+    if (e1 || e2) { setFMsg('No se pudo guardar: ' + (e1?.message || e2?.message)); return }
+    setFicha(p => ({ ...p, [rutFicha]: { plazo_dias: plazo, condiciones: fCond.trim() || null } })); setNotas(p => { const n = { ...p }; if (fNota.trim()) n[rutFicha] = fNota.trim(); else delete n[rutFicha]; return n })
+    setFMsg('Guardado ✓')
+  }
+  const fichaDatos = useMemo(() => {
+    if (!rutFicha) return null
+    const ls = asientos.filter((a: any) => a.doc_rut === rutFicha)
+    const porCuenta = new Map<string, { n: number, t: number }>(); const centros = new Set<string>(); const folios = new Set<string>(); let ini = '', fin = '', total = 0
+    ls.forEach((a: any) => { const m = Number(a.debe || 0) - Number(a.haber || 0); const k = a.nombre_cuenta || a.cuenta; const o = porCuenta.get(k) || { n: 0, t: 0 }; o.n++; o.t += m; porCuenta.set(k, o); total += m
+      const c = (a.unidad_id && nombresU.get(a.unidad_id)) || a.unidad_texto; if (c) centros.add(c); if (a.doc_folio) folios.add(a.doc_folio); if (a.fecha) { if (!ini || a.fecha < ini) ini = a.fecha; if (!fin || a.fecha > fin) fin = a.fecha } })
+    const pend = docs.filter(d => d.rut === rutFicha && d.saldo > 0.5)
+    const ref = docs.find(d => d.rut === rutFicha)
+    return { cuentas: [...porCuenta.entries()].sort((a, b) => b[1].t - a[1].t), centros: [...centros].sort(), documentos: folios.size, total, ini, fin, pend, razon: ref?.razon || ls[0]?.doc_nombre || rutFicha, direccion: ref?.direccion || null, condicionKame: ref?.condicion || null }
+  }, [rutFicha, asientos, docs, nombresU])
+
+  const Prov = ({ d }: { d: Doc }) => <span onClick={e => { e.stopPropagation(); abrirFicha(d.rut) }} title="Ver ficha del proveedor" style={{ cursor: 'pointer', color: AZUL, textDecoration: 'underline dotted' }}>{nombreProv(d)}</span>
+  const fila = (d: Doc, conProv: boolean) => { const l = enLote.get(d.clave); const v = venceDe(d); const plazo = ficha[d.rut]?.plazo_dias
+    return (
     <tr key={d.clave} style={{ background: sel.has(d.clave) ? '#eff8ff' : undefined }}>
       <td style={td}><input type="checkbox" checked={sel.has(d.clave)} onChange={() => alternar(d.clave)} /></td>
-      <td style={td}>{fecha(d.vence)}</td><td style={td}>{estado(d.vence)}</td>
-      {conProv && <td style={td}>{d.razon || d.rut}</td>}
-      <td style={td}>{d.documento.toLowerCase()} {d.folio}</td>
+      <td style={td}>{fecha(v)}{plazo != null && <span title={`Vencimiento calculado: emisión + ${plazo} días (condición del proveedor)`} style={{ marginLeft: 6, fontSize: 10, background: '#f0f4ff', color: AZUL, borderRadius: 10, padding: '1px 6px' }}>{plazo} d</span>}</td><td style={td}>{estado(v)}</td>
+      {conProv && <td style={td}><Prov d={d} /></td>}
+      <td style={td}>{d.documento.toLowerCase()} {d.folio}{l && <span title={`Incluida en el lote N° ${l.numero} (${fecha(l.creado_en.slice(0, 10))})`} style={{ marginLeft: 6, fontSize: 10, background: '#e6f4ea', color: '#137333', borderRadius: 10, padding: '1px 6px' }}>en pago · lote {l.numero}</span>}</td>
       <td style={{ ...td, color: '#667085' }}>{proyDe(d) || '—'}</td>
       <td style={{ ...td, color: '#667085' }}>{fecha(d.fecha)}</td>
       <td style={der}>{d.pagado > 0.5 ? <span style={{ color: '#667085', fontSize: 11 }}>abonado {$(d.pagado)} · </span> : null}<b>{$(d.saldo)}</b></td>
-    </tr>)
+    </tr>) }
+  const veSel = base.filter(d => sel.has(d.clave)).length
+  const seleccionarVisibles = () => setSel(p => { const n = new Set(p); lista.forEach(d => n.add(d.clave)); return n })
+  const modalBase: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(16,24,40,0.45)', zIndex: 50, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '4vh 12px', overflowY: 'auto' }
+  const modalCaja: React.CSSProperties = { background: '#fff', borderRadius: 16, padding: '18px 22px', width: 'min(980px, 100%)', boxShadow: '0 20px 60px rgba(16,24,40,0.3)' }
+
   return (
     <div>
       <div style={card}>
@@ -145,8 +236,8 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         <div style={{ fontSize: 11, color: '#667085', marginTop: 8 }}>{cargando ? 'Cargando…' : ult ? `Datos de Kame al ${new Date(ult).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}. Se actualizan cada madrugada.` : 'Aún no hay datos: en Conexión Kame → Avanzado, aprieta «Sincronizar cuentas por pagar».'}{aFavor.length > 0 && ` · ${aFavor.length} documentos con saldo a favor (${$(-suma(aFavor))}) no se cuentan.`}</div>
       </div>
       {base.length > 0 && (() => {
-        const suma1 = (k: string) => suma(base.filter(d => tramoDe(d.vence) === k))
-        const cuenta1 = (k: string) => base.filter(d => tramoDe(d.vence) === k).length
+        const suma1 = (k: string) => suma(base.filter(d => tramoDe(venceDe(d)) === k))
+        const cuenta1 = (k: string) => base.filter(d => tramoDe(venceDe(d)) === k).length
         const ini = new Date(hoy + 'T00:00:00Z')
         const fmtD = (n: number) => { const x = new Date(ini.getTime() + n * 86400000); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}` }
         const barras = [{ k: 'v', et: 'Vencido', c: '#b42318' }, ...Array.from({ length: 8 }, (_, i) => ({ k: 'w' + i, et: `${fmtD(i * 7)}–${fmtD(i * 7 + 6)}`, c: i === 0 ? '#b54708' : AZUL })), { k: 'mas', et: '+8 sem.', c: '#667085' }, { k: 'sin', et: 'Sin venc.', c: '#98a2b3' }].map(b => ({ ...b, v: suma1(b.k), n: cuenta1(b.k) }))
@@ -177,16 +268,22 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         <select value={proyecto} onChange={e => setProyecto(e.target.value)} style={inp}><option value="">Todos los centros de costo</option>{nombresProy.map(n => <option key={n} value={n}>{n}</option>)}</select>
         <label style={{ fontSize: 12 }}>Vence hasta <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} style={inp} /></label>
         {hasta && <button style={btn(false)} onClick={() => setHasta('')}>Quitar fecha</button>}
+        <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={ocultarEnviadas} onChange={e => setOcultarEnviadas(e.target.checked)} /> Ocultar las ya enviadas a pago</label>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          <button style={btn(false)} onClick={() => { setMsg(''); setModal('lotes') }}>Lotes enviados ({lotes.length})</button>
           <button style={btn(vista === 'facturas')} onClick={() => setVista('facturas')}>Por factura</button>
           <button style={btn(vista === 'proveedores')} onClick={() => setVista('proveedores')}>Por proveedor</button>
         </div>
       </div>
-      {sel.size > 0 && <div style={{ ...card, background: '#eff8ff', display: 'flex', gap: 12, alignItems: 'center', position: 'sticky', top: 8, zIndex: 2 }}>
-        <b>Seleccionadas para pagar: {lista.filter(d => sel.has(d.clave)).length} facturas · ${$(selTotal)}</b>
-        <button style={btn(false)} onClick={() => setSel(new Set())}>Limpiar selección</button>
-        <span style={{ fontSize: 11, color: '#667085' }}>Es solo para calcular cuánto pagar hoy; no registra pagos (eso se hace en Kame).</span>
-      </div>}
+      <div style={{ ...card, background: sel.size > 0 ? '#eff8ff' : '#fff', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', top: 8, zIndex: 2 }}>
+        <b>{seleccionadas.length > 0 ? `Para pagar: ${seleccionadas.length} facturas · $${$(selTotal)}` : 'Selecciona las facturas que quieres pagar'}</b>
+        <button style={btn(false)} onClick={seleccionarVisibles}>Seleccionar las {lista.length} que se ven</button>
+        {seleccionadas.length > 0 && <>
+          <button style={btn(true)} onClick={() => { setMsg(''); setModal('resumen') }}>Ver resumen y cerrar lote</button>
+          <button style={btn(false)} onClick={() => setSel(new Set())}>Limpiar</button>
+          {veSel < seleccionadas.length && <span style={{ fontSize: 11, color: '#667085' }}>({seleccionadas.length - veSel} seleccionadas no se ven con los filtros actuales)</span>}
+        </>}
+      </div>
       <div style={{ ...card, overflowX: 'auto' }}>
         {vista === 'facturas' ? (
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -196,10 +293,10 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th style={th}>Proveedor</th><th style={th}>Facturas</th><th style={th}>Próximo vencimiento</th><th style={{ ...th, textAlign: 'right' }}>Saldo por pagar</th></tr></thead>
-            <tbody>{provs.map(p => { const ab = abierto === p.rut; const prox = p.docs.reduce((m: string | null, d) => !d.vence ? m : (!m || d.vence < m ? d.vence : m), null)
+            <tbody>{provs.map(p => { const ab = abierto === p.rut; const prox = p.docs.reduce((m: string | null, d) => { const v = venceDe(d); return !v ? m : (!m || v < m ? v : m) }, null)
               return [
                 <tr key={p.rut} onClick={() => setAbierto(ab ? null : p.rut)} style={{ cursor: 'pointer', background: ab ? '#f9fafb' : undefined }}>
-                  <td style={td}><b>{ab ? '▾' : '▸'} {p.razon}</b> <span style={{ color: '#98a2b3', fontSize: 11 }}>{p.rut}</span></td><td style={td}>{p.docs.length}</td><td style={td}>{fecha(prox)} · {estado(prox)}</td><td style={der}><b>{$(suma(p.docs))}</b></td>
+                  <td style={td}><b>{ab ? '▾' : '▸'} </b><b><Prov d={p.docs[0]} /></b> <span style={{ color: '#98a2b3', fontSize: 11 }}>{p.rut}</span>{notas[p.rut] && <span style={{ color: '#667085', fontSize: 11 }}> · {notas[p.rut]}</span>}</td><td style={td}>{p.docs.length}</td><td style={td}>{fecha(prox)} · {estado(prox)}</td><td style={der}><b>{$(suma(p.docs))}</b></td>
                 </tr>,
                 ...(ab ? [<tr key={p.rut + 'd'}><td colSpan={4} style={{ padding: '0 0 8px 24px' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><tbody>{p.docs.map(d => fila(d, false))}</tbody></table></td></tr>] : [])]
             })}</tbody>
@@ -207,6 +304,70 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         )}
         {!cargando && lista.length === 0 && <p style={{ fontSize: 13, color: '#667085', margin: '8px 0 0' }}>No hay facturas por pagar con estos filtros.</p>}
       </div>
+
+      {modal === 'resumen' && (
+        <div style={modalBase} onClick={() => setModal(null)}><div style={modalCaja} onClick={e => e.stopPropagation()}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3 style={{ margin: 0, fontSize: 17 }}>Resumen del lote de pago</h3><button style={btn(false)} onClick={() => setModal(null)}>Cerrar</button></div>
+          <p style={{ fontSize: 12, color: '#667085', margin: '4px 0 10px' }}>Revisa las facturas antes de cerrar. Puedes quitar las que no quieras pagar hoy. Al cerrar, el lote queda guardado y se descarga el Excel.</p>
+          {itemsSel.length === 0 ? <p style={{ fontSize: 13 }}>No hay facturas seleccionadas.</p> : (
+            <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead><tr><th style={th}>Factura</th><th style={th}>Proveedor</th><th style={th}>Vence</th><th style={{ ...th, textAlign: 'right' }}>Monto</th><th style={th}>Centro de costo</th><th style={th} /></tr></thead>
+              <tbody>{porCentroSel.map(([c, l]) => [
+                ...l.sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999')).map(i => <tr key={i.clave}><td style={td}>{i.documento} {i.folio}</td><td style={td}>{i.proveedor}</td><td style={td}>{fecha(i.vence)}</td><td style={der}>{$(i.monto)}</td><td style={{ ...td, color: '#667085' }}>{i.centro}</td><td style={td}><button style={{ ...btn(false), padding: '2px 8px', fontSize: 11 }} onClick={() => alternar(i.clave)}>Quitar</button></td></tr>),
+                <tr key={'s' + c} style={{ background: '#f9fafb' }}><td style={td} colSpan={3}><b>Subtotal {c}</b></td><td style={der}><b>{$(l.reduce((t, i) => t + i.monto, 0))}</b></td><td style={td} colSpan={2} /></tr>])}
+                <tr><td style={td} colSpan={3}><b>TOTAL A PAGAR</b></td><td style={{ ...der, fontSize: 15 }}><b>{$(selTotal)}</b></td><td style={td} colSpan={2} /></tr></tbody>
+            </table></div>)}
+          <div style={{ marginTop: 10 }}><label style={{ fontSize: 12, color: '#475467' }}>Nota para Angela (opcional)</label><br /><input value={notaLote} onChange={e => setNotaLote(e.target.value)} placeholder="Ej: pagar primero lo vencido de Cubiertas" style={{ ...inp, width: '100%', boxSizing: 'border-box' }} /></div>
+          {msg && <p style={{ fontSize: 12, color: '#b42318' }}>{msg}</p>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+            <button style={btn(true, guardando || itemsSel.length === 0)} disabled={guardando || itemsSel.length === 0} onClick={cerrarLote}>{guardando ? 'Cerrando…' : 'Cerrar lote y descargar Excel'}</button>
+            <button style={btn(false)} onClick={() => setModal(null)}>Seguir seleccionando</button>
+          </div>
+        </div></div>)}
+
+      {modal === 'lotes' && (
+        <div style={modalBase} onClick={() => setModal(null)}><div style={modalCaja} onClick={e => e.stopPropagation()}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3 style={{ margin: 0, fontSize: 17 }}>Lotes enviados a pago</h3><button style={btn(false)} onClick={() => setModal(null)}>Cerrar</button></div>
+          {msg && <p style={{ fontSize: 13, color: '#137333', background: '#e6f4ea', borderRadius: 8, padding: '8px 10px' }}>{msg}</p>}
+          <div style={{ margin: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><label style={{ fontSize: 12, color: '#475467' }}>Correo de Angela</label><input value={correo} onChange={e => setCorreo(e.target.value)} placeholder="angela@..." style={{ ...inp, width: 260 }} /><span style={{ fontSize: 11, color: '#667085' }}>Se recuerda en este navegador. El correo se abre ya redactado; el Excel se adjunta a mano.</span></div>
+          {lotes.length === 0 ? <p style={{ fontSize: 13, color: '#667085' }}>Todavía no hay lotes.</p> : (
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead><tr><th style={th}>Lote</th><th style={th}>Fecha</th><th style={th}>Facturas</th><th style={{ ...th, textAlign: 'right' }}>Total</th><th style={th}>Aún por pagar en Kame</th><th style={th} /></tr></thead>
+              <tbody>{lotes.map(l => { const p = pendientesDeLote(l); return (
+                <tr key={l.id}><td style={td}><b>N° {l.numero}</b>{l.nota && <span style={{ color: '#667085', fontSize: 11 }}> · {l.nota}</span>}</td><td style={td}>{new Date(l.creado_en).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' })}</td><td style={td}>{l.n}</td><td style={der}>{$(l.total)}</td>
+                  <td style={td}>{p === 0 ? <span style={{ color: '#137333' }}>✓ todas pagadas</span> : <span style={{ color: '#b54708' }}>{p} de {l.n} pendientes</span>}</td>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}><button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => reDescargar(l)}>Excel</button> <button style={{ ...btn(false), padding: '4px 10px' }} onClick={() => abrirCorreo(l.items, l.numero, l.nota || '')}>Correo</button></td></tr>) })}</tbody>
+            </table>)}
+        </div></div>)}
+
+      {rutFicha && fichaDatos && (
+        <div style={modalBase} onClick={() => setRutFicha(null)}><div style={{ ...modalCaja, width: 'min(760px, 100%)' }} onClick={e => e.stopPropagation()}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+            <div><h3 style={{ margin: 0, fontSize: 17 }}>{fichaDatos.razon}</h3><div style={{ fontSize: 12, color: '#667085' }}>RUT {rutFicha}{fichaDatos.direccion ? ` · ${fichaDatos.direccion}` : ''}</div></div>
+            <button style={btn(false)} onClick={() => setRutFicha(null)}>Cerrar</button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, margin: '12px 0' }}>
+            <div style={{ background: '#f9fafb', borderRadius: 10, padding: '8px 12px' }}><div style={{ fontSize: 11, color: '#667085' }}>Por pagar hoy</div><div style={{ fontWeight: 700 }}>${$(suma(fichaDatos.pend))}</div><div style={{ fontSize: 11, color: '#667085' }}>{fichaDatos.pend.length} facturas</div></div>
+            <div style={{ background: '#f9fafb', borderRadius: 10, padding: '8px 12px' }}><div style={{ fontSize: 11, color: '#667085' }}>Comprado en el sistema</div><div style={{ fontWeight: 700 }}>${$(fichaDatos.total)}</div><div style={{ fontSize: 11, color: '#667085' }}>{fichaDatos.documentos} documentos{fichaDatos.ini ? ` · ${fecha(fichaDatos.ini)} a ${fecha(fichaDatos.fin)}` : ''}</div></div>
+          </div>
+          <div style={{ fontSize: 13, fontWeight: 600, margin: '4px 0' }}>Qué nos vende</div>
+          {fichaDatos.cuentas.length === 0 ? <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Aún no hay compras registradas de este proveedor en el sistema.</p> : (
+            <ul style={{ margin: '0 0 8px', paddingLeft: 18, fontSize: 13 }}>{fichaDatos.cuentas.slice(0, 6).map(([c, o]) => <li key={c}>{c} <span style={{ color: '#667085' }}>· {o.n} movimientos · ${$(o.t)}</span></li>)}</ul>)}
+          {fichaDatos.centros.length > 0 && <p style={{ fontSize: 12, color: '#475467', margin: '0 0 10px' }}><b>Centros de costo donde aparece:</b> {fichaDatos.centros.join(' · ')}</p>}
+          <div style={{ borderTop: '1px solid #eaecf0', paddingTop: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Condiciones comerciales</div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+              <label style={{ fontSize: 12 }}>Plazo de crédito (días) <input type="number" min={0} max={365} value={fPlazo} onChange={e => setFPlazo(e.target.value)} placeholder="Ej: 30" style={{ ...inp, width: 90, marginLeft: 6 }} /></label>
+              {fichaDatos.condicionKame && <span style={{ fontSize: 11, color: '#667085' }}>Condición en Kame: {fichaDatos.condicionKame}</span>}
+            </div>
+            <p style={{ fontSize: 11, color: '#667085', margin: '0 0 8px' }}>Con un plazo, el vencimiento de sus facturas pasa a ser <b>fecha de emisión + plazo</b> (en lugar del que trae Kame). Déjalo vacío para usar el de Kame.</p>
+            <label style={{ fontSize: 12, color: '#475467' }}>Condiciones / acuerdos (texto libre)</label>
+            <textarea value={fCond} onChange={e => setFCond(e.target.value)} rows={2} placeholder="Ej: crédito a 30 días; descuento por pronto pago" style={{ ...inp, width: '100%', boxSizing: 'border-box', margin: '2px 0 8px' }} />
+            <label style={{ fontSize: 12, color: '#475467' }}>Nota para recordar quién es</label>
+            <input value={fNota} onChange={e => setFNota(e.target.value)} placeholder="Ej: arriendo de camionetas; contacto Juan" style={{ ...inp, width: '100%', boxSizing: 'border-box', margin: '2px 0 8px' }} />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}><button style={btn(true)} onClick={guardarFicha}>Guardar</button>{fMsg && <span style={{ fontSize: 12, color: fMsg.startsWith('Guardado') ? '#137333' : '#b42318' }}>{fMsg}</span>}</div>
+          </div>
+        </div></div>)}
     </div>
   )
 }

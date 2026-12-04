@@ -352,7 +352,7 @@ export async function POST(req: NextRequest) {
       items.filter(x => String(x.Cuenta).startsWith('2.01')).forEach(x => {
         const doc = norm(x.Documento); const folio = Math.round(Number(x.FolioDocumento) || 0); const rut = rutN(x.Rut)
         const k = `${rut}|${doc}|${folio}`
-        const o = por.get(k) || { clave: k, rut, razon: x.RznSocial || null, documento: doc, folio, fecha: null as string | null, vence: null as string | null, total: 0, pagado: 0, ultimo_pago: null as string | null, condicion: x.CondicionVenta || null }
+        const o = por.get(k) || { clave: k, rut, razon: x.RznSocial || null, documento: doc, folio, fecha: null as string | null, vence: null as string | null, total: 0, pagado: 0, ultimo_pago: null as string | null, condicion: x.CondicionVenta || null, direccion: [x.Direccion, x.MultiDirNombre].filter(Boolean).join(' · ') || null }
         o.total += Number(x.Total) || 0; o.pagado += Number(x.TotalCP) || 0
         const f = ymd(x.Fecha), v = ymd(x.FechaVencimiento)
         if (f && (!o.fecha || f < o.fecha)) o.fecha = f

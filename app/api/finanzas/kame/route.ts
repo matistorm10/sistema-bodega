@@ -360,7 +360,10 @@ export async function POST(req: NextRequest) {
         if (Number(x.TotalCP) > 0 && v && (!o.ultimo_pago || v > o.ultimo_pago)) o.ultimo_pago = v
         por.set(k, o)
       })
-      const filas = [...por.values()].map(o => ({ ...o, saldo: Math.round((o.total - o.pagado) * 100) / 100, sincronizado_en: new Date().toISOString() })).filter(o => Math.abs(o.saldo) > 0.5)
+      // Documentos que Gerencia dejó fuera de la lista real (historia): no se vuelven a cargar.
+      const ocultas = new Set<string>()
+      for (let desdeFila = 0; ; desdeFila += 1000) { const { data: oc } = await supabaseAdmin.from('fin_cxp_ocultas').select('clave').order('clave').range(desdeFila, desdeFila + 999); (oc || []).forEach((x: any) => ocultas.add(x.clave)); if (!oc || oc.length < 1000) break }
+      const filas = [...por.values()].map(o => ({ ...o, saldo: Math.round((o.total - o.pagado) * 100) / 100, sincronizado_en: new Date().toISOString() })).filter(o => Math.abs(o.saldo) > 0.5 && !ocultas.has(o.clave))
       const { error: eDel } = await supabaseAdmin.from('fin_cxp').delete().neq('clave', '')
       if (eDel) return NextResponse.json({ error: 'No se pudo limpiar: ' + eDel.message }, { status: 500 })
       for (let i = 0; i < filas.length; i += 500) { const { error } = await supabaseAdmin.from('fin_cxp').insert(filas.slice(i, i + 500)); if (error) return NextResponse.json({ error: 'No se pudo guardar: ' + error.message }, { status: 500 }) }

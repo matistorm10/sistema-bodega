@@ -34,17 +34,19 @@ export async function GET(req: NextRequest) {
   const trabajos: [string, () => Promise<any>][] = [
     [`kame ${actual}`, () => libro(actual)], [`kame ${anterior}`, () => libro(anterior)],
     [`buk ${actual}`, () => llamar({ accion: 'buk_sync_mes', mes: actual })], [`buk ${anterior}`, () => llamar({ accion: 'buk_sync_mes', mes: anterior })],
-    ['por cobrar', () => llamar({ accion: 'cxc_sync' })],
-    ['por pagar', () => llamar({ accion: 'cxp_sync' })],
   ]
-  const res = await Promise.all(trabajos.map(async ([n, f]) => {
+  // Cuentas por cobrar y por pagar son consultas pesadas en Kame («Execution Timeout Expired» si coinciden con otras): van una tras otra, después del resto.
+  const pesados: [string, () => Promise<any>][] = [['por cobrar', () => llamar({ accion: 'cxc_sync' })], ['por pagar', () => llamar({ accion: 'cxp_sync' })]]
+  const correr = async ([n, f]: [string, () => Promise<any>]) => {
     try { return { trabajo: n, ok: true, ...(await f()) } } catch (e: any) {
       const msg = String(e.message || e)
       // Un mes recién iniciado aún no tiene liquidaciones en BUK: es normal, no es un error.
       if (n.startsWith('buk') && /HTTP 404/.test(msg)) return { trabajo: n, ok: true, nota: 'BUK aún no tiene liquidaciones de este mes (se omite)' }
       return { trabajo: n, ok: false, error: msg.slice(0, 200) }
     }
-  }))
+  }
+  const res: any[] = await Promise.all(trabajos.map(correr))
+  for (const t of pesados) res.push(await correr(t))
   const ok = res.every(r => r.ok)
   if (fila) await supabaseAdmin.from('fin_sync_log').update({ ok, ejecutado_en: new Date().toISOString(), detalle: { resultados: res } }).eq('id', fila.id)
   else await supabaseAdmin.from('fin_sync_log').insert({ ok, detalle: { resultados: res } })

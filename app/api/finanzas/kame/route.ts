@@ -280,7 +280,7 @@ export async function POST(req: NextRequest) {
     }
     if (b.accion === 'cxc_sync') {
       // Trae las cuentas por cobrar de Kame (1.01.05.x: deudores por venta y factoring), agrupa por documento y guarda el estado de cobro.
-      const desde = '2023-01-01', hasta = '2028-12-31'
+      const desde = '2025-01-01', hasta = '2028-12-31'   // ventana acotada: con 2023 la consulta a Kame se pasaba del tiempo
       const t = await obtenerToken(); const t0 = Date.now()
       const items: any[] = []; let page = 1, fin = false, cortado = false
       while (!fin && page <= 120) {

@@ -249,12 +249,14 @@ export async function POST(req: NextRequest) {
       // Diagnóstico: resume getCuentaxCobrar por cuenta y tipo de documento (sin datos personales), para ver dónde están las facturas de clientes.
       const desde = String(b.desde || '2023-01-01'), hasta = String(b.hasta || '2028-12-31')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) return NextResponse.json({ error: 'Fechas inválidas.' }, { status: 400 })
+      const ep = b.endpoint === 'getCuentaxPagar' ? 'getCuentaxPagar' : 'getCuentaxCobrar'   // el mismo diagnóstico sirve para probar las cuentas por pagar
       const t = await obtenerToken()
       const todas: any[] = []; const paginas: string[] = []; let extra: any = null
       const t0 = Date.now(); let cortado = false
       for (let page = 1; page <= 80; page++) {
         if (Date.now() - t0 > 40_000) { cortado = true; break }
-        const r = await fetch(`${BASE}/api/Contabilidad/getCuentaxCobrar?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+        const r = await fetch(`${BASE}/api/Contabilidad/${ep}?${new URLSearchParams({ fechaVencimientoDesde: desde, fechaVencimientoHasta: hasta, page: String(page), per_page: '1000' })}`, { headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' } })
+        if (r.status === 404) return NextResponse.json({ error: `Kame no tiene el endpoint ${ep} (404).` }, { status: 502 })
         const j: any = await r.json().catch(() => null)
         if (!r.ok || !j || j.Estado === 'Error') return NextResponse.json({ error: 'Kame respondió con error: ' + JSON.stringify(j).slice(0, 300) }, { status: 502 })
         const it: any[] = j.items || []

@@ -1297,6 +1297,7 @@ function ConexionKame() {
         <button disabled={ocupado} onClick={() => llamar({ accion: 'resumen_diario' })} style={btn(false, ocupado)}>Resumen Libro Diario (octubre)</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'parametros', ruta })} style={btn(false, ocupado)}>Buscar parámetros de fecha</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_resumen' })} style={btn(false, ocupado)}>Resumen cuentas por cobrar</button>
+        <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_resumen', endpoint: 'getCuentaxPagar' })} style={btn(false, ocupado)}>Resumen cuentas por pagar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'cxc_sync' })} style={btn(true, ocupado)}>Sincronizar cuentas por cobrar</button>
         <button disabled={ocupado} onClick={() => llamar({ accion: 'llamar', metodo, ruta, query: parse(query), cuerpo: parse(cuerpo) })} style={btn(true, ocupado)}>2. Consultar</button>
       </div>

@@ -91,6 +91,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const [docs, setDocs] = useState<Doc[]>([]); const [proy, setProy] = useState<Record<string, string>>({}); const [cargando, setCargando] = useState(true)
   const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
   const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState('')
+  const [tramo, setTramo] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
   useEffect(() => { (async () => {
     setCargando(true)
@@ -110,7 +111,8 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)))
   const suma = (l: Doc[]) => l.reduce((t, d) => t + d.saldo, 0)
   const porBanda = (b: string) => base.filter(d => bandaDe(d.vence) === b)
-  const lista = base.filter(d => (banda === 'todas' || bandaDe(d.vence) === banda) && (!hasta || (d.vence || '9999') <= hasta)).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || b.saldo - a.saldo)
+  const tramoDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'v' : d >= 56 ? 'mas' : 'w' + Math.floor(d / 7) }
+  const lista = base.filter(d => (banda === 'todas' || bandaDe(d.vence) === banda) && (!tramo || tramoDe(d.vence) === tramo) && (!hasta || (d.vence || '9999') <= hasta)).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || b.saldo - a.saldo)
   const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: d.razon || d.rut, docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista])
   const selTotal = suma(lista.filter(d => sel.has(d.clave)))
   const alternar = (c: string) => setSel(p => { const n = new Set(p); n.has(c) ? n.delete(c) : n.add(c); return n })
@@ -142,6 +144,34 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         </div>
         <div style={{ fontSize: 11, color: '#667085', marginTop: 8 }}>{cargando ? 'Cargando…' : ult ? `Datos de Kame al ${new Date(ult).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}. Se actualizan cada madrugada.` : 'Aún no hay datos: en Conexión Kame → Avanzado, aprieta «Sincronizar cuentas por pagar».'}{aFavor.length > 0 && ` · ${aFavor.length} documentos con saldo a favor (${$(-suma(aFavor))}) no se cuentan.`}</div>
       </div>
+      {base.length > 0 && (() => {
+        const suma1 = (k: string) => suma(base.filter(d => tramoDe(d.vence) === k))
+        const cuenta1 = (k: string) => base.filter(d => tramoDe(d.vence) === k).length
+        const ini = new Date(hoy + 'T00:00:00Z')
+        const fmtD = (n: number) => { const x = new Date(ini.getTime() + n * 86400000); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}` }
+        const barras = [{ k: 'v', et: 'Vencido', c: '#b42318' }, ...Array.from({ length: 8 }, (_, i) => ({ k: 'w' + i, et: `${fmtD(i * 7)}–${fmtD(i * 7 + 6)}`, c: i === 0 ? '#b54708' : AZUL })), { k: 'mas', et: '+8 sem.', c: '#667085' }, { k: 'sin', et: 'Sin venc.', c: '#98a2b3' }].map(b => ({ ...b, v: suma1(b.k), n: cuenta1(b.k) }))
+        const max = Math.max(...barras.map(b => b.v), 1); const W = 1040, H = 190, base0 = 150, bw = W / barras.length
+        const corto = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace('.', ',')} M` : n >= 1e3 ? `$${Math.round(n / 1e3)} mil` : `$${Math.round(n)}`
+        return (
+          <div style={card}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2 }}>Cuánto hay que pagar, semana a semana</div>
+            <div style={{ fontSize: 12, color: '#667085', marginBottom: 6 }}>Toca una barra para ver solo esas facturas. Cada barra es una semana desde hoy; la primera junta todo lo vencido.</div>
+            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Monto por pagar por semana de vencimiento">
+              <line x1="0" x2={W} y1={base0} y2={base0} stroke="#eaecf0" />
+              {barras.map((b, i) => { const h = b.v > 0 ? Math.max(3, (b.v / max) * (base0 - 26)) : 0; const x = i * bw + bw * 0.16; const w = bw * 0.68; const act = tramo === b.k
+                return (
+                  <g key={b.k} onClick={() => setTramo(act ? '' : b.k)} style={{ cursor: b.v > 0 ? 'pointer' : 'default' }} opacity={tramo && !act ? 0.35 : 1}>
+                    <title>{`${b.et}: $${$(b.v)} · ${b.n} facturas`}</title>
+                    <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+                    {h > 0 && <rect x={x} y={base0 - h} width={w} height={h} rx={4} fill={b.c} />}
+                    {b.v > 0 && <text x={x + w / 2} y={base0 - h - 6} textAnchor="middle" fontSize="12" fontWeight="600" fill="#344054">{corto(b.v)}</text>}
+                    <text x={x + w / 2} y={base0 + 16} textAnchor="middle" fontSize="11" fill={act ? '#101828' : '#667085'} fontWeight={act ? 700 : 400}>{b.et}</text>
+                    <text x={x + w / 2} y={base0 + 31} textAnchor="middle" fontSize="10" fill="#98a2b3">{b.n > 0 ? `${b.n} fact.` : ''}</text>
+                  </g>) })}
+            </svg>
+            {tramo && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setTramo('')}>Quitar filtro del gráfico</button>}
+          </div>)
+      })()}
       <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar proveedor, RUT o folio" style={{ ...inp, width: 240 }} />
         <select value={proyecto} onChange={e => setProyecto(e.target.value)} style={inp}><option value="">Todos los centros de costo</option>{nombresProy.map(n => <option key={n} value={n}>{n}</option>)}</select>

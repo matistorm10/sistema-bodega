@@ -45,8 +45,23 @@ export async function GET(req: NextRequest) {
       return { trabajo: n, ok: false, error: msg.slice(0, 200) }
     }
   }
-  const res: any[] = await Promise.all(trabajos.map(correr))
-  for (const t of pesados) res.push(await correr(t))
+  // Segunda pasada (más tarde en el día): solo repite las cuentas por cobrar/pagar que fallaron en la pasada de la madrugada.
+  const reintento = req.nextUrl.searchParams.get('reintento') === '1'
+  let res: any[] = []
+  if (reintento) {
+    const { data: previo } = await supabaseAdmin.from('fin_sync_log').select('detalle').neq('id', fila?.id ?? -1).order('id', { ascending: false }).limit(1).maybeSingle()
+    const fallaron = new Set<string>(((previo?.detalle as any)?.resultados || []).filter((r: any) => !r.ok && (r.trabajo === 'por cobrar' || r.trabajo === 'por pagar')).map((r: any) => r.trabajo))
+    if (!fallaron.size) { if (fila) await supabaseAdmin.from('fin_sync_log').delete().eq('id', fila.id); return NextResponse.json({ ok: true, nota: 'Nada que reintentar' }) }
+    for (const t of pesados.filter(([n]) => fallaron.has(n))) res.push(await correr(t))
+  } else {
+    res = await Promise.all(trabajos.map(correr))
+    for (const t of pesados) {
+      let r = await correr(t)
+      // Kame a veces responde con timeout o error interno de forma pasajera: un segundo intento tras una pausa.
+      if (!r.ok) { await new Promise(x => setTimeout(x, 20_000)); const r2 = await correr(t); if (r2.ok) r = r2 }
+      res.push(r)
+    }
+  }
   const ok = res.every(r => r.ok)
   if (fila) await supabaseAdmin.from('fin_sync_log').update({ ok, ejecutado_en: new Date().toISOString(), detalle: { resultados: res } }).eq('id', fila.id)
   else await supabaseAdmin.from('fin_sync_log').insert({ ok, detalle: { resultados: res } })

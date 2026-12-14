@@ -116,7 +116,7 @@ export default function EppPrevencionista() {
     <>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '12px' }}>
         <select value={ubic} onChange={e => setUbic(e.target.value)} style={{ ...input, width: 'auto', fontWeight: 600 }}>{ubicaciones.map(u => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select>
-        {tabBtn('stock', 'Stock')}{tabBtn('registrar', '+ Registrar movimiento')}{tabBtn('historial', 'Historial')}{tabBtn('certificados', '📎 Certificados')}
+        {tabBtn('stock', 'Stock')}{tabBtn('registrar', '+ Registrar movimiento')}{tabBtn('historial', 'Historial')}{tabBtn('certificados', '📎 Certificados')}<Link href="/hsec/prevencionista/epp/entrega" style={{ ...btn(true), padding: '8px 14px', fontSize: '12.5px', textDecoration: 'none', background: '#1e8e4e' }}>✍ Entrega con firma</Link><Link href="/hsec/prevencionista/epp/trabajador" style={{ ...btn(false), padding: '8px 14px', fontSize: '12.5px', textDecoration: 'none' }}>Trazabilidad por trabajador</Link>
       </div>
 
       {tab === 'certificados' && <CertificadosEpp items={catalogo} certs={certs} usuarioId={usuario!.id} esJefe={false} nombreDe={id => usuarios.find(u => u.id === id)?.nombre || '—'} onCambio={cargarBase} />}

@@ -253,6 +253,7 @@ export default function Jefatura() {
             </div>
             <p style={{ margin: '0 0 16px', fontSize: '11.5px', color: '#98a2b3' }}>Los filtros afectan a informes diarios y capacitaciones. El resto muestra el estado actual.</p>
 
+            {mod('/hsec/jefatura/control-epp', '💰', 'Control de costo de EPP', 'Presupuesto vs costo real de la partida EPP en cada contrato vigente (desde Finanzas)')}
             {/* 1 · Programa de liderazgo percibido */}
             {mod('/hsec/jefatura/programa', '📈', 'Programa de liderazgo percibido', 'Cumplimiento de cada persona, revisión de sus actividades y aprobación del mes', pill(progPorAprobar, 'por aprobar'))}
             {grid(150, <>

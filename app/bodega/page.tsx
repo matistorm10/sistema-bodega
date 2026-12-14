@@ -12,6 +12,7 @@ export default function Bodega() {
 
   const items = [
     {href:'/inventario',icon:'📋',label:'Inventario',desc:'Qué hay en cada bodega/faena, con su estado'},
+    {href:'/bodega/entregas',icon:'✍️',label:'Entregas y custodia',desc:'Entrega de herramientas a trabajadores con firma, y qué tiene cada persona'},
     {href:'/movimientos',icon:'🔄',label:'Movimientos',desc:'Ingresos, traslados y pérdidas'},
     {href:'/arriendos',icon:'🏗',label:'Arriendos',desc:'Equipos arrendados activos'},
     {href:'/catalogo',icon:'📦',label:'Catálogo',desc:'Categorías y tipos de herramientas'},

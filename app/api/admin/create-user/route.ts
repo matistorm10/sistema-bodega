@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json()
-    const { nombre, cargo, telefono, email, password, rol, accesoBodega, accesoVehiculos, accesoLicitaciones, accesoContabilidad, accesoOperaciones, opCompleto, opContratos, accesoHsec, puedeAprobar, esRevisor, esJefeHsec, esPrevencionista, veDocumentosContratos, cargoPrograma, permisos } = body
+    const { nombre, cargo, telefono, email, password, rol, accesoBodega, accesoVehiculos, accesoLicitaciones, accesoOperaciones, opCompleto, opContratos, accesoHsec, puedeAprobar, esJefeHsec, esPrevencionista, veDocumentosContratos, cargoPrograma, permisos } = body
     if (!nombre || !email || !password || !rol) {
       return NextResponse.json({ error: 'Faltan campos obligatorios.' }, { status: 400 })
     }
@@ -31,8 +31,8 @@ export async function POST(req: NextRequest) {
     const { data: perfil, error: errPerfil } = await supabaseAdmin.from('usuarios').insert({
       auth_id: nuevoAuth.user.id, nombre, cargo: cargo || null, telefono: telefono || null, email, rol,
       acceso_bodega: accesoBodega !== false, acceso_vehiculos: !!accesoVehiculos, acceso_licitaciones: !!accesoLicitaciones,
-      acceso_contabilidad: !!accesoContabilidad, acceso_operaciones: !!accesoOperaciones, operaciones_completo: !!accesoOperaciones && !!opCompleto, acceso_hsec: !!accesoHsec,
-      puede_aprobar_contabilidad: !!puedeAprobar, es_revisor_contabilidad: !!esRevisor,
+      acceso_operaciones: !!accesoOperaciones, operaciones_completo: !!accesoOperaciones && !!opCompleto, acceso_hsec: !!accesoHsec,
+      puede_aprobar_contabilidad: !!puedeAprobar,
       es_jefe_hsec: !!esJefeHsec, es_prevencionista: !!esPrevencionista, ve_documentos_contratos: !!veDocumentosContratos, cargo_programa: cargoPrograma || null
     }).select().single()
     if (errPerfil || !perfil) {

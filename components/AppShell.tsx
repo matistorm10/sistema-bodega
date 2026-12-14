@@ -26,7 +26,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const esAdmin = usuario.rol === 'admin'
   const modulos: Modulo[] = [
     {
-      clave: 'bodega', href: '/bodega', icon: '📦', label: 'Bodega', visible: esAdmin || usuario.accesoBodega || usuario.accesoContabilidad,
+      clave: 'bodega', href: '/bodega', icon: '📦', label: 'Bodega', visible: esAdmin || usuario.accesoBodega,
       rutas: ['/bodega', '/inventario', '/movimientos', '/arriendos', '/catalogo', '/ubicaciones'],
     },
     { clave: 'vehiculos', href: '/vehiculos', icon: '🚚', label: 'Vehículos y Maquinaria', visible: esAdmin || usuario.accesoVehiculos, rutas: ['/vehiculos'] },

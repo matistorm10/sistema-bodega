@@ -32,7 +32,7 @@ const OTRO = '__otro'
 export default function Guias() {
   const { usuario, cargando: cargandoUsuario } = useUsuarioActual()
   const esAdmin = usuario?.rol === 'admin'
-  const puedeAcceder = esAdmin || usuario?.accesoBodega || usuario?.accesoContabilidad
+  const puedeAcceder = esAdmin || usuario?.accesoBodega
   const aprueba = esAdmin || !!usuario?.puedeAprobar
 
   const [tab, setTab] = useState<'mias' | 'aprobar' | 'todas'>('mias')

@@ -18,7 +18,7 @@ export default function Home() {
   const esAdmin = usuario?.rol === 'admin'
 
   const modulos = [
-    { href:'/bodega', icon:'📦', label:'Bodega', desc:'Catálogo, inventario, movimientos, arriendos, guías de traslado', visible: esAdmin || usuario?.accesoBodega || usuario?.accesoContabilidad },
+    { href:'/bodega', icon:'📦', label:'Bodega', desc:'Catálogo, inventario, movimientos, arriendos, guías de traslado', visible: esAdmin || usuario?.accesoBodega },
     { href:'/vehiculos', icon:'🚚', label:'Vehículos y Maquinaria', desc:'Documentos, kilometraje y mantenciones', visible: esAdmin || usuario?.accesoVehiculos },
     { href:'/licitaciones', icon:'📋', label:'Licitaciones', desc:'Seguimiento de licitaciones y propuestas', visible: esAdmin || usuario?.accesoLicitaciones },
     { href:'/hsec', icon:'🦺', label:'Departamento Prevención de Riesgo', desc:'Panel de jefatura y espacio de cada prevencionista', visible: esAdmin || usuario?.accesoHsec || !!usuario?.cargoPrograma },

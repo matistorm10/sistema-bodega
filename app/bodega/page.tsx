@@ -8,15 +8,17 @@ const AZUL = '#1B4F9C'
 export default function Bodega() {
   const { usuario, cargando } = useUsuarioActual()
   const esAdmin = usuario?.rol === 'admin'
-  const puedeAcceder = esAdmin || usuario?.accesoBodega
+  const soloGuias = !esAdmin && !usuario?.accesoBodega && !!usuario?.accesoContabilidad   // quien solo tenía Contabilidad conserva únicamente las guías
+  const puedeAcceder = esAdmin || usuario?.accesoBodega || usuario?.accesoContabilidad
 
   const items = [
     {href:'/inventario',icon:'📋',label:'Inventario',desc:'Qué hay en cada bodega/faena, con su estado'},
     {href:'/bodega/entregas',icon:'✍️',label:'Entregas y custodia',desc:'Entrega de herramientas a trabajadores con firma, y qué tiene cada persona'},
     {href:'/movimientos',icon:'🔄',label:'Movimientos',desc:'Ingresos, traslados y pérdidas'},
     {href:'/arriendos',icon:'🏗',label:'Arriendos',desc:'Equipos arrendados activos'},
+    {href:'/bodega/guias',icon:'🚛',label:'Guías de traslado',desc:'Guías de despacho entre bodegas y faenas, con aprobación'},
     {href:'/catalogo',icon:'📦',label:'Catálogo',desc:'Categorías y tipos de herramientas'},
-  ]
+  ].filter(i => !soloGuias || i.href === '/bodega/guias')
 
   if (cargando) return <main style={fondoPagina}><div style={{padding:'1.5rem',fontFamily:'system-ui,sans-serif'}}><p style={{fontSize:'13px',color:'#999'}}>Cargando...</p></div></main>
 

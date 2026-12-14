@@ -26,12 +26,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const esAdmin = usuario.rol === 'admin'
   const modulos: Modulo[] = [
     {
-      clave: 'bodega', href: '/bodega', icon: '📦', label: 'Bodega', visible: esAdmin || usuario.accesoBodega,
+      clave: 'bodega', href: '/bodega', icon: '📦', label: 'Bodega', visible: esAdmin || usuario.accesoBodega || usuario.accesoContabilidad,
       rutas: ['/bodega', '/inventario', '/movimientos', '/arriendos', '/catalogo', '/ubicaciones'],
     },
     { clave: 'vehiculos', href: '/vehiculos', icon: '🚚', label: 'Vehículos y Maquinaria', visible: esAdmin || usuario.accesoVehiculos, rutas: ['/vehiculos'] },
     { clave: 'licitaciones', href: '/licitaciones', icon: '📋', label: 'Licitaciones', visible: esAdmin || usuario.accesoLicitaciones, rutas: ['/licitaciones'] },
-    { clave: 'contabilidad', href: '/contabilidad', icon: '🧾', label: 'Contabilidad', visible: esAdmin || usuario.accesoContabilidad, rutas: ['/contabilidad', '/rendiciones', '/guias'] },
     { clave: 'hsec', href: '/hsec', icon: '🦺', label: 'Departamento Prevención de Riesgo', visible: esAdmin || usuario.accesoHsec || !!usuario.cargoPrograma, rutas: ['/hsec'] },
     { clave: 'operaciones', href: '/operaciones', icon: '🛠️', label: 'Operaciones', visible: esAdmin || usuario.accesoOperaciones, rutas: ['/operaciones'] },
     { clave: 'finanzas', href: '/finanzas', icon: '📊', label: 'Finanzas', visible: esAdmin || usuario.rol === 'gerente_general', rutas: ['/finanzas'] },

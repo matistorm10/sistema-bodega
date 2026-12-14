@@ -32,7 +32,7 @@ const OTRO = '__otro'
 export default function Guias() {
   const { usuario, cargando: cargandoUsuario } = useUsuarioActual()
   const esAdmin = usuario?.rol === 'admin'
-  const puedeAcceder = esAdmin || usuario?.accesoContabilidad
+  const puedeAcceder = esAdmin || usuario?.accesoBodega || usuario?.accesoContabilidad
   const aprueba = esAdmin || !!usuario?.puedeAprobar
 
   const [tab, setTab] = useState<'mias' | 'aprobar' | 'todas'>('mias')
@@ -244,7 +244,7 @@ export default function Guias() {
 
   const cabecera = (
     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '1.2rem', background: '#fff', borderRadius: '16px', padding: '14px 20px', boxShadow: '0 1px 2px rgba(16,24,40,0.04), 0 8px 24px rgba(16,24,40,0.06)' }}>
-      <Link href="/contabilidad" style={{ fontSize: '13px', color: AZUL, textDecoration: 'none' }}>← Contabilidad</Link>
+      <Link href="/bodega" style={{ fontSize: '13px', color: AZUL, textDecoration: 'none' }}>← Bodega</Link>
       <h1 style={{ fontSize: '20px', fontWeight: 600, margin: 0 }}>Guías de traslado</h1>
     </div>
   )

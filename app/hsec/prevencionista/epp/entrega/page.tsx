@@ -9,8 +9,8 @@ import { fechaCL } from '@/lib/prevencion'
 import { tallasDe } from '@/lib/epp'
 import FirmaCanvas from '@/components/programa/FirmaCanvas'
 
-type Linea = { item: string, talla: string, cantidad: string, movimiento: 'I' | 'R' | 'P', marca: string, serie: string, certificacion: string, motivo: string, retirado: string }
-const lineaVacia = (): Linea => ({ item: '', talla: '', cantidad: '1', movimiento: 'I', marca: '', serie: '', certificacion: '', motivo: '', retirado: '' })
+type Linea = { item: string, talla: string, cantidad: string, movimiento: 'I' | 'R' | 'P', marca: string, motivo: string, retirado: string }
+const lineaVacia = (): Linea => ({ item: '', talla: '', cantidad: '1', movimiento: 'I', marca: '', motivo: '', retirado: '' })
 const MOV: Record<string, string> = { I: 'Entrega inicial', R: 'Renovación programada', P: 'Reposición (deterioro, pérdida u otro)' }
 const RETIRADO = ['devuelto', 'inutilizado', 'eliminado', 'no aplica']
 
@@ -103,7 +103,7 @@ export default function EntregaEpp() {
     }
     if (!firma) { setMsg('El trabajador debe firmar en el recuadro.'); return }
     setGuardando(true)
-    const items = validas.map(l => ({ item_id: l.item, talla: l.talla, cantidad: parseInt(l.cantidad, 10), movimiento: l.movimiento, marca: l.marca.trim(), serie: l.serie.trim(), certificacion: l.certificacion.trim(), motivo: l.motivo.trim(), estado_retirado: l.movimiento === 'I' ? '' : l.retirado }))
+    const items = validas.map(l => ({ item_id: l.item, talla: l.talla, cantidad: parseInt(l.cantidad, 10), movimiento: l.movimiento, marca: l.marca.trim(), motivo: l.motivo.trim(), estado_retirado: l.movimiento === 'I' ? '' : l.retirado }))
     const { data, error } = await supabase.rpc('confirmar_entrega_epp', { p_contrato: cid, p_trabajador: trab.id, p_firma: firma, p_items: items })
     setGuardando(false)
     if (error) { setMsg(error.message.replace(/^.*Stock/, 'Stock')); return }
@@ -182,8 +182,6 @@ export default function EntregaEpp() {
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
               <div style={{ flex: '1 1 150px' }}><label style={label}>Marca / modelo</label><input value={l.marca} onChange={e => setL(i, { marca: e.target.value })} style={input} /></div>
-              <div style={{ flex: '1 1 110px' }}><label style={label}>N.º serie</label><input value={l.serie} onChange={e => setL(i, { serie: e.target.value })} style={input} /></div>
-              <div style={{ flex: '1 1 150px' }}><label style={label}>Certificación / registro ISP</label><input value={l.certificacion} onChange={e => setL(i, { certificacion: e.target.value })} style={input} /></div>
             </div>
             {l.movimiento !== 'I' && <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
               <div style={{ flex: '2 1 220px' }}><label style={label}>Motivo{l.movimiento === 'P' ? ' *' : ''}</label><input value={l.motivo} onChange={e => setL(i, { motivo: e.target.value })} placeholder="Ej. suela desgastada" style={input} /></div>

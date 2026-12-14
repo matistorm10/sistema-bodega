@@ -32,6 +32,8 @@ export default function Movimientos() {
   const [unidadSel, setUnidadSel] = useState('')
   const [cantTraslado, setCantTraslado] = useState(1)
   const [arriendosActivos, setArriendosActivos] = useState<any[]>([])
+  const [refrescoArr, setRefrescoArr] = useState(0)   // sube después de cada operación para volver a leer los arriendos activos
+  const [devolviendo, setDevolviendo] = useState(false)
   const [arriendoSel, setArriendoSel] = useState('')
 
   // --- Cambio de estado ---
@@ -120,7 +122,7 @@ export default function Movimientos() {
     else if ((tab !== 'Traslado' && tab !== 'Cambio estado' && tab !== 'Pérdida') || clase !== 'arrendado') return
     supabase.from('arriendos').select('*, tipos(nombre), ubicacion:ubicacion_id(nombre)').eq('estado','activo').order('descripcion')
       .then(({data}) => setArriendosActivos(data||[]))
-  }, [tab, clase])
+  }, [tab, clase, refrescoArr])
 
   // Si cambias el origen, se limpian las selecciones de abajo (categoría/tipo/producto/unidad/equipo ya no aplican)
   useEffect(() => { setCatSel(''); setTipoSel(''); setProdSel(''); setUnidadSel(''); setCantTraslado(1); setEstadoNuevo(''); setArriendoSel('') }, [origSel])
@@ -178,6 +180,7 @@ export default function Movimientos() {
   const faenasDestinoTraslado = esAdmin ? faenas : faenas.filter(f => idsDestinoPermitidos.has(f.id))
 
   const reset = () => {
+    setRefrescoArr(n => n + 1)
     setCatSel(''); setTipoSel(''); setModelo(''); setCodigo(''); setDstSel(''); setCantidad(1)
     setOrigSel(''); setProdSel(''); setUnidadSel(''); setCantTraslado(1); setArriendoSel(''); setEstadoNuevo('')
     setFechaDevolucion(new Date().toISOString().split('T')[0])
@@ -576,9 +579,13 @@ export default function Movimientos() {
     if (!arriendoSel || !fechaDevolucion) { alert('Selecciona el equipo y la fecha de devolución.'); return }
     const ar = arriendosActivos.find(a => a.id === arriendoSel)
     if (ar && fechaDevolucion < ar.fecha_inicio) { alert('La fecha de devolución no puede ser anterior a la fecha de retiro (' + ar.fecha_inicio + ').'); return }
-    const { error, data } = await supabase.from('arriendos').update({ estado: 'devuelto', fecha_devolucion: fechaDevolucion }).eq('id', arriendoSel).select()
+    if (devolviendo) return
+    setDevolviendo(true)
+    // Solo se devuelve lo que sigue activo: si ya estaba devuelto (doble clic o lista vieja) no se repite ni se duplica el registro
+    const { error, data } = await supabase.from('arriendos').update({ estado: 'devuelto', fecha_devolucion: fechaDevolucion }).eq('id', arriendoSel).eq('estado', 'activo').select()
+    setDevolviendo(false)
     if (error) { alert('No se pudo registrar la devolución: ' + error.message); return }
-    if (!data || data.length === 0) { alert('La devolución no se guardó. Probablemente falten permisos (RLS) para actualizar la tabla "arriendos" en Supabase.'); return }
+    if (!data || data.length === 0) { alert('Este equipo ya figura como devuelto (o faltan permisos para actualizarlo). Se actualizó la lista.'); reset(); return }
     const diasArr = ar ? Math.max(1, Math.round((new Date(fechaDevolucion).getTime() - new Date(ar.fecha_inicio).getTime()) / 86400000)) : 0
     const valorTotal = ar ? diasArr * ar.valor_dia : 0
     registrarLog({

@@ -77,7 +77,7 @@ export default function Finanzas() {
         {tab === 'unidades' && <Unidades unidades={unidades} recargar={cargarUnidades} />}
         {tab === 'presupuesto' && <Presupuesto unidades={activas} uid={proyectoId} recargar={cargarUnidades} />}
         {tab === 'ingresos' && <Ingresos unidades={activas} uid={proyectoId} />}
-        {tab === 'porcobrar' && <PorCobrar unidades={unidades} uid={proyectoId} />}
+        {tab === 'porcobrar' && <PorCobrar unidades={activas} uid={proyectoId} />}
         {tab === 'porpagar' && <PorPagar unidades={unidades} />}
         {tab === 'kame' && <ConexionKame />}
         {tab === 'matriz' && matriz && <CasaMatriz unidad={matriz} />}
@@ -1159,23 +1159,14 @@ function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
     const nomU = new Map(unidades.map(u => [u.id, u.nombre])); const sync = d.cxc.map((x: any) => String(x.sincronizado_en || '')).sort().pop() || ''
     const limiteSync = sync ? sumarDias(sync.slice(0, 10), -3) : '0000-00-00'
     const filas: any[] = []; const sinDato: any[] = []
-    d.docs.forEach(x => {
+    const ids = new Set(unidades.map(u => u.id))   // solo los centros de costo activos
+    d.docs.filter(x => ids.has(x.unidad_id || '')).forEach(x => {
       if (/NOTA DE CREDITO/i.test(String(x.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) return   // Kame ya la aplica al saldo de la factura
       const kame = cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null; const edp = x.edp_id ? edpMap.get(x.edp_id) : null
       const c = cobroVenta(x, kame, cobMap.get(claveDocVenta(x)), edp)
       const fila = { doc: x, c, kame: !!kame, unidad: nomU.get(x.unidad_id || '') || '—', edp: edp ? 'EDP ' + edp.numero : 'sin EDP', cuenta: c.factoring ? 'Factoring · ' + c.factoring : 'INDELI', dias: diasDesde(x.fecha) }
       if (!kame && !c.pagada && x.fecha < limiteSync) sinDato.push(fila); else filas.push(fila)
     })
-    // Facturas abiertas en Kame que no están ligadas a ningún proyecto (facturas antiguas sin centro de costo): también son plata por cobrar
-    if (!uid) {
-      const claves = new Set(d.docs.map(x => claveDocVenta(x)))
-      d.cxc.forEach((r: any) => {
-        if (!/^(FACTURA|NOTA DE DEBITO)/i.test(String(r.documento || '').toUpperCase()) || Number(r.saldo) < 1) return
-        const k = claveCxc(r.rut, r.documento, r.folio); if (claves.has(k)) return
-        const x = { key: k, fecha: String(r.fecha).slice(0, 10), tipo: r.documento, folio: r.folio, rut: r.rut, nombre: r.razon, monto: 0, ids: [] as number[], edp_id: null, unidad_id: undefined as string | undefined }
-        filas.push({ doc: x, c: cobroVenta(x, r, cobMap.get(k), null), kame: true, unidad: 'Sin proyecto asignado', edp: 'sin EDP', cuenta: 'INDELI', dias: diasDesde(x.fecha) })
-      })
-    }
     const abiertas = filas.filter(f => !f.c.pagada && Math.abs(f.c.saldoNeto) >= 1)
     const cuentas = [...new Set(abiertas.map(f => f.cuenta))].sort((a, b) => a === 'INDELI' ? -1 : b === 'INDELI' ? 1 : a.localeCompare(b))
     const matriz = (llave: (f: any) => string, claves: string[]) => claves.map(k => { const b = [0, 0, 0]; const n = [0, 0, 0]; abiertas.filter(f => llave(f) === k).forEach(f => { const i = bandaCobro(f.dias); b[i] += f.c.saldoNeto; n[i]++ }); return { k, b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } })
@@ -1245,7 +1236,7 @@ function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
         <p style={{ fontSize: 12, color: '#667085', margin: 0 }}><b>{calc.sinDato.length} facturas antiguas</b> (por ${$(calc.sinDato.reduce((t, f) => t + f.c.saldoNeto, 0))} neto) no aparecen en las cuentas por cobrar de Kame, por eso no se cuentan arriba (suelen ser facturas anuladas o ya regularizadas). <button onClick={() => setVerSinDato(v => !v)} style={{ ...btn(false), padding: '1px 8px', fontSize: 11 }}>{verSinDato ? 'Ocultar' : 'Ver cuáles'}</button></p>
         {verSinDato && <div style={{ marginTop: 6 }}>{calc.sinDato.map(f => <div key={f.doc.key} style={{ fontSize: 12, padding: '3px 0', borderBottom: '1px solid #eaecf0', display: 'flex', gap: 10 }}><span style={{ width: 80 }}>{fechaCL(f.doc.fecha)}</span><span style={{ width: 180 }}>{f.doc.tipo} {f.doc.folio}</span><span style={{ flex: 1, color: '#667085' }}>{f.unidad} · {f.doc.nombre}</span><span>${$(f.c.saldoNeto)}</span></div>)}</div>}
       </div>}
-      <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>Fuente: cuentas por cobrar de Kame (las facturas sin centro de costo salen como «Sin proyecto asignado» en la vista de todos los proyectos){calc.sync ? ` (sincronizadas el ${fechaCL(calc.sync)})` : ''}, EDP y marcas de pago de este sistema. Las notas de crédito ya vienen descontadas en el saldo de cada factura.</p>
+      <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>Fuente: cuentas por cobrar de Kame; solo los centros de costo activos (Argollas, Cubiertas Engie Tocopilla y Pozo 6 Eurohinca){calc.sync ? ` (sincronizadas el ${fechaCL(calc.sync)})` : ''}, EDP y marcas de pago de este sistema. Las notas de crédito ya vienen descontadas en el saldo de cada factura.</p>
     </div>
   )
 }

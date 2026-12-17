@@ -96,7 +96,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null, cupo: number | null }>>({})
   const [notas, setNotas] = useState<Record<string, string>>({}); const [lotes, setLotes] = useState<Lote[]>([])
   const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
-  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState(''); const [mesBarra, setMesBarra] = useState('')
+  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState(''); const [mesBarra, setMesBarra] = useState(''); const [paretoDim, setParetoDim] = useState<'prov' | 'centro'>('prov'); const [paretoSel, setParetoSel] = useState('')
   const [ocultarEnviadas, setOcultarEnviadas] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
   const [loteId, setLoteId] = useState<string | null>(null); const [destino, setDestino] = useState('')
@@ -138,6 +138,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   // Barras por mes: Vencido, los 6 meses desde el actual, «más adelante» y sin vencimiento
   const mesesBarra = useMemo(() => Array.from({ length: 6 }, (_, i) => { const x = new Date(hoy + 'T00:00:00Z'); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() + i); return x.toISOString().slice(0, 7) }), [hoy])
   const tramoMesDe = (v: string | null) => { if (!v) return 'sin'; if (dias(v)! < 0) return 'v'; const m = v.slice(0, 7); return mesesBarra.includes(m) ? 'm:' + m : 'mas' }
+  const clavePareto = (d: Doc) => paretoDim === 'prov' ? d.rut : (proyDe(d) || 'Sin centro de costo')
   const nombreMesCorto = (m: string) => { const [y, mm] = m.split('-').map(Number); return ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][mm - 1] + ' ' + y }
   const proyDe = (d: Doc) => proy[`${d.rut}|${d.folio}`] || ''
   const nombreProv = (d: Doc) => d.razon || d.rut
@@ -148,7 +149,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio} ${notas[d.rut] || ''}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)) && (!ocultarEnviadas || !enLote.has(d.clave)))
   const suma = (l: Doc[]) => l.reduce((t, d) => t + d.saldo, 0)
   const porBanda = (b: string) => base.filter(d => bandaDe(venceDe(d)) === b)
-  const lista = base.filter(d => (banda === 'todas' || bandaDe(venceDe(d)) === banda) && (!tramo || tramoDe(venceDe(d)) === tramo) && (!mesBarra || tramoMesDe(venceDe(d)) === mesBarra) && (!hasta || (venceDe(d) || '9999') <= hasta)).sort((a, b) => (venceDe(a) || '9999').localeCompare(venceDe(b) || '9999') || b.saldo - a.saldo)
+  const lista = base.filter(d => (banda === 'todas' || bandaDe(venceDe(d)) === banda) && (!tramo || tramoDe(venceDe(d)) === tramo) && (!mesBarra || tramoMesDe(venceDe(d)) === mesBarra) && (!paretoSel || clavePareto(d) === paretoSel) && (!hasta || (venceDe(d) || '9999') <= hasta)).sort((a, b) => (venceDe(a) || '9999').localeCompare(venceDe(b) || '9999') || b.saldo - a.saldo)
   const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: nombreProv(d), docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista]) // eslint-disable-line react-hooks/exhaustive-deps
   const porClave = useMemo(() => new Map(pendientes.map(d => [d.clave, d])), [docs]) // eslint-disable-line react-hooks/exhaustive-deps
   const seleccionadas = [...sel].map(c => porClave.get(c)).filter((d): d is Doc => !!d)
@@ -341,6 +342,47 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
                   </g>) })}
             </svg>
             {mesBarra && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setMesBarra('')}>Quitar filtro del gráfico</button>}
+          </div>)
+      })()}
+      {base.length > 0 && (() => {
+        const m = new Map<string, { k: string, n: string, v: number, c: number }>()
+        base.forEach(d => { const k = clavePareto(d); const o = m.get(k) || { k, n: paretoDim === 'prov' ? nombreProv(d) : k, v: 0, c: 0 }; o.v += d.saldo; o.c++; m.set(k, o) })
+        const arr = [...m.values()].sort((a, b) => b.v - a.v); const total = arr.reduce((t, x) => t + x.v, 0) || 1
+        const TOP = 12; const top = arr.slice(0, TOP); const resto = arr.slice(TOP)
+        const barras = [...top, ...(resto.length ? [{ k: '__otros', n: `Otros (${resto.length})`, v: resto.reduce((t, x) => t + x.v, 0), c: resto.reduce((t, x) => t + x.c, 0) }] : [])]
+        let acum = 0; const conAcum = barras.map(b => { acum += b.v; return { ...b, pct: acum / total * 100 } })
+        let ac = 0; const n80 = arr.findIndex(x => { ac += x.v; return ac / total >= 0.8 }) + 1
+        const max = Math.max(...barras.map(b => b.v), 1); const W = 1040, H = 300, ml = 80, mr = 44, top0 = 24, base0 = 210; const area = W - ml - mr; const bw = area / conAcum.length
+        const corto = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace('.', ',')} M` : n >= 1e3 ? `$${Math.round(n / 1e3)} mil` : `$${Math.round(n)}`
+        const yP = (pct: number) => base0 - (pct / 100) * (base0 - top0)
+        const recorte = (t: string) => t.length > 18 ? t.slice(0, 17) + '…' : t
+        const puntos = conAcum.map((b, i) => `${ml + i * bw + bw / 2},${yP(b.pct)}`).join(' ')
+        return (
+          <div style={card}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 2 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, marginRight: 8 }}>Pareto: dónde se concentra lo que hay que pagar</div>
+              <button style={btn(paretoDim === 'prov')} onClick={() => { setParetoDim('prov'); setParetoSel('') }}>Por proveedor</button>
+              <button style={btn(paretoDim === 'centro')} onClick={() => { setParetoDim('centro'); setParetoSel('') }}>Por centro de costo</button>
+            </div>
+            <div style={{ fontSize: 12, color: '#667085', marginBottom: 6 }}><b>{n80} de {arr.length}</b> {paretoDim === 'prov' ? 'proveedores' : 'centros de costo'} concentran el 80% de ${$(total)}. Las barras son el saldo por pagar (de mayor a menor) y la línea es el porcentaje acumulado. Toca una barra para ver solo esas facturas.</div>
+            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Diagrama de Pareto de saldo por pagar">
+              <line x1={ml} x2={W - mr} y1={base0} y2={base0} stroke="#eaecf0" />
+              <line x1={ml} x2={W - mr} y1={yP(80)} y2={yP(80)} stroke="#f79009" strokeDasharray="5 4" />
+              <text x={W - mr + 4} y={yP(80) + 4} fontSize="10" fill="#b54708">80%</text><text x={W - mr + 4} y={yP(100) + 4} fontSize="10" fill="#98a2b3">100%</text><text x={W - mr + 4} y={yP(0) + 4} fontSize="10" fill="#98a2b3">0%</text>
+              {conAcum.map((b, i) => { const h = Math.max(2, (b.v / max) * (base0 - top0 - 14)); const x = ml + i * bw + bw * 0.14; const w = bw * 0.72; const act = paretoSel === b.k; const otros = b.k === '__otros'
+                return (
+                  <g key={b.k} onClick={() => { if (!otros) setParetoSel(act ? '' : b.k) }} style={{ cursor: otros ? 'default' : 'pointer' }} opacity={paretoSel && !act ? 0.35 : 1}>
+                    <title>{`${b.n}: $${$(b.v)} · ${b.c} facturas · acumulado ${b.pct.toFixed(0)}%`}</title>
+                    <rect x={ml + i * bw} y={0} width={bw} height={H} fill="transparent" />
+                    <rect x={x} y={base0 - h} width={w} height={h} rx={4} fill={otros ? '#98a2b3' : b.pct - (b.v / total * 100) < 80 ? AZUL : '#7a9fd6'} />
+                    <text x={x + w / 2} y={base0 - h - 5} textAnchor="middle" fontSize="11" fontWeight="600" fill="#344054">{corto(b.v)}</text>
+                    <text transform={`translate(${x + w / 2 + 4},${base0 + 12}) rotate(-35)`} textAnchor="end" fontSize="11" fill={act ? '#101828' : '#667085'} fontWeight={act ? 700 : 400}>{recorte(b.n)}</text>
+                  </g>) })}
+              <polyline points={puntos} fill="none" stroke="#d92d20" strokeWidth="2" />
+              {conAcum.map((b, i) => <circle key={'p' + b.k} cx={ml + i * bw + bw / 2} cy={yP(b.pct)} r="3.5" fill="#d92d20"><title>{`Acumulado ${b.pct.toFixed(1)}%`}</title></circle>)}
+              {conAcum.map((b, i) => <text key={'t' + b.k} x={ml + i * bw + bw / 2} y={yP(b.pct) - 8} textAnchor="middle" fontSize="10" fill="#b42318">{Math.round(b.pct)}%</text>)}
+            </svg>
+            {paretoSel && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setParetoSel('')}>Quitar filtro del gráfico</button>}
           </div>)
       })()}
       <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>

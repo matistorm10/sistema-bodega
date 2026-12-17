@@ -363,7 +363,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
       <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar proveedor, RUT o folio" style={{ ...inp, width: 240 }} />
         <select value={proyecto} onChange={e => setProyecto(e.target.value)} style={inp}><option value="">Todos los centros de costo</option>{nombresProy.map(n => <option key={n} value={n}>{n}</option>)}</select>
-        <label style={{ fontSize: 12 }}>Vence hasta <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} style={inp} /></label>
+        <label style={{ fontSize: 12 }}>Vence hasta <FechaInput value={hasta} onChange={setHasta} style={inp} /></label>
         {hasta && <button style={btn(false)} onClick={() => setHasta('')}>Quitar fecha</button>}
         <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={ocultarEnviadas} onChange={e => setOcultarEnviadas(e.target.checked)} /> Ocultar las ya enviadas a pago</label>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
@@ -846,8 +846,8 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
         <details style={card} open={abPer || meses.length === 0} onToggle={e => setAbPer((e.target as HTMLDetailsElement).open)}>
           <summary style={{ fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>Período del proyecto{meses.length ? ` · ${meses.length} meses` : ''}</summary>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 8 }}>
-            Inicio <input type="date" defaultValue={(unidad.presupuesto_desde || '').length === 10 ? unidad.presupuesto_desde! : ''} onBlur={e => e.target.value !== (unidad.presupuesto_desde || '') && guardarPeriodo('presupuesto_desde', e.target.value)} style={inp} />
-            Término <input type="date" defaultValue={(unidad.presupuesto_hasta || '').length === 10 ? unidad.presupuesto_hasta! : ''} onBlur={e => e.target.value !== (unidad.presupuesto_hasta || '') && guardarPeriodo('presupuesto_hasta', e.target.value)} style={inp} />
+            Inicio <input type="date" defaultValue={(unidad.presupuesto_desde || '').length === 10 ? unidad.presupuesto_desde! : ''} onBlur={e => (e.target.value === '' || /^20\d\d-/.test(e.target.value)) && e.target.value !== (unidad.presupuesto_desde || '') && guardarPeriodo('presupuesto_desde', e.target.value)} style={inp} />
+            Término <input type="date" defaultValue={(unidad.presupuesto_hasta || '').length === 10 ? unidad.presupuesto_hasta! : ''} onBlur={e => (e.target.value === '' || /^20\d\d-/.test(e.target.value)) && e.target.value !== (unidad.presupuesto_hasta || '') && guardarPeriodo('presupuesto_hasta', e.target.value)} style={inp} />
             <span style={{ color: '#667085', fontSize: 12 }}>{meses.length ? `${meses.length} meses de presupuesto` : 'Elige fecha de inicio y de término para generar las columnas de meses.'}</span>
           </div>
         </details>
@@ -1031,6 +1031,13 @@ function useIngresos(uid: string) {
   return { ...d, docs, cargar, auto, cobroDoc, cobroEdp, porCobrar, vencido, conDato, facturadoDe, contratado, edpTot, facturadoTot, sinEdp, porAprobar, porFacturar, sinPresentar: contratado - edpTot }
 }
 
+// Campo de fecha que no se rompe al teclear el año: mientras el año está incompleto («2», «20», «202») no se guarda nada, así «2026» no queda como «0002».
+function FechaInput({ value, onChange, style, title }: { value: string, onChange: (v: string) => void, style?: React.CSSProperties, title?: string }) {
+  const [d, setD] = useState(value || '')
+  useEffect(() => { setD(value || '') }, [value])
+  return <input type="date" value={d} title={title} style={style} min="2000-01-01" max="2099-12-31" onChange={e => { const v = e.target.value; setD(v); if (v === '' || /^20\d\d-/.test(v)) onChange(v) }} />
+}
+
 function Tarjeta({ t, v, s, color }: { t: string, v: string, s?: string, color?: string }) {
   return <div style={{ background: '#f8fafc', borderRadius: 12, padding: '10px 12px' }}><div style={{ fontSize: 11, color: '#667085' }}>{t}</div><div style={{ fontSize: 18, fontWeight: 600, color }}>{v}</div><div style={{ fontSize: 11, color: '#667085' }}>{s || ' '}</div></div>
 }
@@ -1128,7 +1135,7 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
             <select value={fc.tipo} onChange={e => setFc({ ...fc, tipo: e.target.value })} style={inp}><option value="original">Contrato original</option><option value="adicional">Adicional</option></select>
             <input value={fc.descripcion} onChange={e => setFc({ ...fc, descripcion: e.target.value })} placeholder="Descripción" style={{ ...inp, width: 220 }} />
             <input value={fc.oc} onChange={e => setFc({ ...fc, oc: e.target.value })} placeholder="N° OC" style={{ ...inp, width: 130 }} />
-            <input type="date" value={fc.fecha} onChange={e => setFc({ ...fc, fecha: e.target.value })} style={inp} />
+            <FechaInput value={fc.fecha} onChange={v => setFc({ ...fc, fecha: v })} style={inp} />
             <MontoInput value={fc.monto} onChange={v => setFc({ ...fc, monto: v })} placeholder="Monto neto $" style={{ ...inp, width: 160, textAlign: 'right' }} />
             <button onClick={guardarContrato} style={btn()}>{cEdit ? 'Guardar cambios' : 'Agregar'}</button>
             {cEdit && <button onClick={() => { setCEdit(null); setFc(cVacio) }} style={btn(false)}>Cancelar</button>}
@@ -1154,7 +1161,7 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
                   <button onClick={() => cambiarFactoring(x, !x.factorizado, x.factorizado ? null : (x.factoring || null))} title="Marca si este EDP se cedió a una empresa de factoring" style={{ ...btn(!!x.factorizado), padding: '3px 10px', fontSize: 12, background: x.factorizado ? '#7c3aed' : '#fff' }}>{x.factorizado ? '✓ Factorizado' : 'Factorizado'}</button>
                   {x.factorizado && <div><select value={x.factoring || ''} onChange={ev => elegirFactoring(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, marginTop: 4, maxWidth: 190 }}><option value="">Elegir factoring…</option>{opcionesFactoring.map(f => <option key={f} value={f}>{f}</option>)}<option value="__otro">Otro…</option></select>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4, fontSize: 11, color: '#475467' }}>
-                      <label>Cesión <input type="date" value={x.factoring_fecha || ''} onChange={ev => guardarCondFactoring(x, { fecha: ev.target.value || null })} style={{ ...inp, padding: '1px 4px', fontSize: 11 }} /></label>
+                      <label>Cesión <FechaInput value={x.factoring_fecha || ''} onChange={v => guardarCondFactoring(x, { fecha: v || null })} style={{ ...inp, padding: '1px 4px', fontSize: 11 }} /></label>
                       <label>Plazo <input key={x.id + '-d-' + (x.factoring_dias ?? '')} type="number" min={0} defaultValue={x.factoring_dias ?? ''} placeholder="días" onBlur={ev => { const v = ev.target.value === '' ? null : Math.max(0, Math.round(Number(ev.target.value))); if (v !== (x.factoring_dias ?? null)) guardarCondFactoring(x, { dias: v }) }} style={{ ...inp, padding: '1px 4px', fontSize: 11, width: 56 }} /> días</label>
                       {x.factoring_vence ? <b style={{ color: x.factoring_vence < hoyISO() && !I.cobroEdp(x.id)?.pagada ? '#b42318' : '#5b21b6' }}>Vence {fechaCL(x.factoring_vence)}</b> : <span style={{ color: '#98a2b3' }}>escribe los días y se calcula el vencimiento</span>}
                     </div></div>}
@@ -1167,7 +1174,7 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
                     <span style={{ width: 110, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{$(d.monto)}</span>
                     {(() => { const c = I.cobroDoc(d); return <>
                       <span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 99, background: c.bg, color: c.color, whiteSpace: 'nowrap' }}>{c.txt}{c.pagada && c.fechaPago ? ` ${fechaCL(c.fechaPago)}` : ''}</span>
-                      <label style={{ fontSize: 11, color: '#667085', whiteSpace: 'nowrap' }}>vence <input type="date" value={c.vence} onChange={ev => ev.target.value && guardarCobro([d], { vence: ev.target.value })} style={{ ...inp, padding: '1px 4px', fontSize: 11 }} /></label>
+                      <label style={{ fontSize: 11, color: '#667085', whiteSpace: 'nowrap' }}>vence <FechaInput value={c.vence} onChange={v => v && guardarCobro([d], { vence: v })} style={{ ...inp, padding: '1px 4px', fontSize: 11 }} /></label>
                       <button onClick={() => marcarPagada([d], !(c.pagada && c.manual))} disabled={c.pagada && !c.manual} title={c.pagada && !c.manual ? 'Kame ya la muestra cobrada' : undefined} style={{ ...btn(!c.pagada), padding: '2px 8px', fontSize: 11, whiteSpace: 'nowrap' }}>{c.pagada ? (c.manual ? 'Deshacer pago' : 'Cobrada en Kame') : 'Marcar pagada'}</button></> })()}
                     <button onClick={() => asignarDoc(d, null)} title="Sacarla de este EDP: vuelve a «Facturas de venta sin EDP»" style={{ ...btn(false), padding: '2px 8px', fontSize: 12 }}>Sacar del EDP</button></div>)}
                 </td></tr>] : [])]
@@ -1179,7 +1186,7 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
             <input value={fe.descripcion} onChange={e => setFe({ ...fe, descripcion: e.target.value })} placeholder="Descripción (ej. Anticipo)" style={{ ...inp, width: 220 }} />
             <input value={fe.oc} onChange={e => setFe({ ...fe, oc: e.target.value })} placeholder="N° OC" style={{ ...inp, width: 120 }} />
             {I.contratos.length > 0 && <select value={cSel} onChange={e => setFe({ ...fe, contrato_id: e.target.value })} style={{ ...inp, maxWidth: 240 }}>{[...I.contratos].sort((a, b) => (a.tipo === 'original' ? 0 : 1) - (b.tipo === 'original' ? 0 : 1)).map(c => <option key={c.id} value={c.id}>{c.tipo === 'original' ? 'Contrato original' : c.descripcion}</option>)}</select>}
-            <input type="date" value={fe.fecha} onChange={e => setFe({ ...fe, fecha: e.target.value })} title="Fecha de presentación" style={inp} />
+            <FechaInput value={fe.fecha} onChange={v => setFe({ ...fe, fecha: v })} title="Fecha de presentación" style={inp} />
             <input type="number" value={fe.avance} onChange={e => setFe({ ...fe, avance: e.target.value })} placeholder="% avance acum." style={{ ...inp, width: 110 }} />
             <MontoInput value={fe.monto} onChange={v => setFe({ ...fe, monto: v })} placeholder="Valor neto $" style={{ ...inp, width: 150, textAlign: 'right' }} />
             <button onClick={guardarEdp} style={btn()}>{eEdit ? 'Guardar cambios' : 'Agregar EDP'}</button>

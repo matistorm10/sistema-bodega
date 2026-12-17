@@ -906,10 +906,11 @@ function cobroVenta(x: any, kame: any, man: any, edp: any) {
   const hoy = hoyISO(); const vence: string = man?.vence || sumarDias(x.fecha, PLAZO_COBRO)
   const factoring: string | null = edp?.factorizado ? (edp.factoring || 'Factoring sin elegir') : null
   const bruto = kame ? Number(kame.total) : Math.round(x.monto * 1.19)
-  if (man?.pagada) return { txt: 'Pagada', color: '#067647', bg: '#d1fae5', saldo: 0, bruto, vencida: false, pagada: true, vence, fechaPago: man.fecha_pago as string | null, manual: true, factoring }
-  if (kame && Math.abs(Number(kame.saldo)) < 1 && !factoring) { const c = estadoCobro(kame); return { ...c, bruto, pagada: true, vence, fechaPago: null as string | null, manual: false, factoring } }
+  if (man?.pagada) return { txt: 'Pagada', color: '#067647', bg: '#d1fae5', saldo: 0, saldoNeto: 0, bruto, vencida: false, pagada: true, vence, fechaPago: man.fecha_pago as string | null, manual: true, factoring }
+  if (kame && Math.abs(Number(kame.saldo)) < 1 && !factoring) { const c = estadoCobro(kame); return { ...c, saldoNeto: 0, bruto, pagada: true, vence, fechaPago: null as string | null, manual: false, factoring } }
   const saldo = factoring ? bruto : kame ? Number(kame.saldo) : bruto; const vencida = vence < hoy
-  return { txt: (vencida ? 'Vencida · ' : 'Por cobrar · ') + '$' + Math.round(saldo).toLocaleString('es-CL'), color: vencida ? '#b42318' : '#92400e', bg: vencida ? '#fee4e2' : '#fef3c7', saldo, bruto, vencida, pagada: false, vence, fechaPago: null as string | null, manual: false, factoring }
+  const saldoNeto = /EXENTA/i.test(String(x.tipo || '')) ? saldo : saldo / 1.19   // sin IVA
+  return { txt: (vencida ? 'Vencida · ' : 'Por cobrar · ') + '$' + Math.round(saldo).toLocaleString('es-CL'), color: vencida ? '#b42318' : '#92400e', bg: vencida ? '#fee4e2' : '#fef3c7', saldo, saldoNeto, bruto, vencida, pagada: false, vence, fechaPago: null as string | null, manual: false, factoring }
 }
 
 function docsVenta(ventas: any[], links: any[]) {
@@ -965,7 +966,7 @@ function useIngresos(uid: string) {
   const sinEdp = docs.filter(x => !x.edp_id)
   const porAprobar = d.edps.filter(x => x.estado === 'presentado').reduce((t, x) => t + Math.max(0, Number(x.monto) - facturadoDe(x.id)), 0)
   const porFacturar = d.edps.filter(x => x.estado === 'aprobado').reduce((t, x) => t + Math.max(0, Number(x.monto) - facturadoDe(x.id)), 0)
-  const porCobrar = docs.filter(x => x.edp_id).map(cobroDoc).reduce((t, c) => t + c.saldo, 0); const vencido = docs.filter(x => x.edp_id).map(cobroDoc).filter(c => c.vencida).reduce((t, c) => t + c.saldo, 0); const conDato = docs.filter(x => x.edp_id).length
+  const porCobrar = docs.filter(x => x.edp_id).map(cobroDoc).reduce((t, c) => t + c.saldoNeto, 0); const vencido = docs.filter(x => x.edp_id).map(cobroDoc).filter(c => c.vencida).reduce((t, c) => t + c.saldoNeto, 0); const conDato = docs.filter(x => x.edp_id).length
   return { ...d, docs, cargar, auto, cobroDoc, cobroEdp, porCobrar, vencido, conDato, facturadoDe, contratado, edpTot, facturadoTot, sinEdp, porAprobar, porFacturar, sinPresentar: contratado - edpTot }
 }
 
@@ -1175,15 +1176,15 @@ function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
         filas.push({ doc: x, c: cobroVenta(x, r, cobMap.get(k), null), kame: true, unidad: 'Sin proyecto asignado', edp: 'sin EDP', cuenta: 'INDELI', dias: diasDesde(x.fecha) })
       })
     }
-    const abiertas = filas.filter(f => !f.c.pagada && Math.abs(f.c.saldo) >= 1)
+    const abiertas = filas.filter(f => !f.c.pagada && Math.abs(f.c.saldoNeto) >= 1)
     const cuentas = [...new Set(abiertas.map(f => f.cuenta))].sort((a, b) => a === 'INDELI' ? -1 : b === 'INDELI' ? 1 : a.localeCompare(b))
-    const matriz = (llave: (f: any) => string, claves: string[]) => claves.map(k => { const b = [0, 0, 0]; const n = [0, 0, 0]; abiertas.filter(f => llave(f) === k).forEach(f => { const i = bandaCobro(f.dias); b[i] += f.c.saldo; n[i]++ }); return { k, b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } })
+    const matriz = (llave: (f: any) => string, claves: string[]) => claves.map(k => { const b = [0, 0, 0]; const n = [0, 0, 0]; abiertas.filter(f => llave(f) === k).forEach(f => { const i = bandaCobro(f.dias); b[i] += f.c.saldoNeto; n[i]++ }); return { k, b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } })
     const porCuenta = matriz(f => f.cuenta, cuentas)
     const proys = [...new Set(abiertas.map(f => f.unidad))].sort()
     const porProyecto = matriz(f => f.unidad, proys)
     const suma = (m: { b: number[], n: number[] }[]) => { const b = [0, 0, 0]; const n = [0, 0, 0]; m.forEach(r => r.b.forEach((v, i) => { b[i] += v; n[i] += r.n[i] })); return { b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } }
     const indeli = porCuenta.find(r => r.k === 'INDELI')?.tot || 0; const total = suma(porCuenta).tot
-    const vencido = abiertas.filter(f => f.c.vencida).reduce((t, f) => t + f.c.saldo, 0)
+    const vencido = abiertas.filter(f => f.c.vencida).reduce((t, f) => t + f.c.saldoNeto, 0)
     return { filas, abiertas, sinDato, cuentas, porCuenta, porProyecto, totCuenta: suma(porCuenta), totProy: suma(porProyecto), indeli, factoring: total - indeli, total, vencido, sync }
   }, [d, unidades, uid])
 
@@ -1204,14 +1205,14 @@ function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
             <tr><td style={{ ...td, fontWeight: 600 }}>Total</td>{t.b.map((v, i) => <td key={i} style={{ ...der, fontWeight: 600, color: COLOR_BANDA[i] }}>{$(v)}</td>)}<td style={{ ...der, fontWeight: 600 }}>{$(t.tot)}</td><td style={{ ...der, fontWeight: 600 }}>{t.nt}</td></tr></tbody></table></div>}
     </div>)
 
-  const lista = calc.filas.filter(f => (verPagadas || !f.c.pagada) && (f.c.pagada || Math.abs(f.c.saldo) >= 1) && (fCuenta === 'todas' || f.cuenta === fCuenta) && (fBanda === 'todas' || f.c.pagada || bandaCobro(f.dias) === Number(fBanda))).sort((a, b) => Number(a.c.pagada) - Number(b.c.pagada) || b.dias - a.dias)
-  const sumaLista = lista.filter(f => !f.c.pagada).reduce((t, f) => t + f.c.saldo, 0)
+  const lista = calc.filas.filter(f => (verPagadas || !f.c.pagada) && (f.c.pagada || Math.abs(f.c.saldoNeto) >= 1) && (fCuenta === 'todas' || f.cuenta === fCuenta) && (fBanda === 'todas' || f.c.pagada || bandaCobro(f.dias) === Number(fBanda))).sort((a, b) => Number(a.c.pagada) - Number(b.c.pagada) || b.dias - a.dias)
+  const sumaLista = lista.filter(f => !f.c.pagada).reduce((t, f) => t + f.c.saldoNeto, 0)
   return (
     <div>
       {msg && <div style={{ ...card, background: '#fff7ed', fontSize: 13 }}>{msg}</div>}
       <div style={card}>
         <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Cuentas por cobrar {uid ? '· ' + (unidades.find(u => u.id === uid)?.nombre || '') : '· todos los proyectos'}</h2>
-        <p style={{ fontSize: 12, color: '#667085', margin: '0 0 10px' }}>Montos <b>brutos (con IVA)</b>. La antigüedad se cuenta en días desde la emisión de la factura. Las facturas de un EDP marcado <b>Factorizado</b> (en Ingresos) <b>no se dan por pagadas</b> cuando el factoring nos adelanta el dinero: siguen por cobrar a nombre del factoring hasta que marques que el cliente pagó.</p>
+        <p style={{ fontSize: 12, color: '#667085', margin: '0 0 10px' }}>Montos <b>netos (sin IVA)</b>. La antigüedad se cuenta en días desde la emisión de la factura. Las facturas de un EDP marcado <b>Factorizado</b> (en Ingresos) <b>no se dan por pagadas</b> cuando el factoring nos adelanta el dinero: siguen por cobrar a nombre del factoring hasta que marques que el cliente pagó.</p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 8 }}>
           <Tarjeta t="Total por cobrar" v={'$' + $(calc.total)} s={`${calc.totCuenta.nt} facturas`} />
           <Tarjeta t="Por cobrar INDELI" v={'$' + $(calc.indeli)} s="clientes que nos deben a nosotros" />
@@ -1229,20 +1230,20 @@ function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
           <label style={{ fontSize: 12, color: '#475467' }}><input type="checkbox" checked={verPagadas} onChange={e => setVerPagadas(e.target.checked)} /> Mostrar también las pagadas</label>
         </div>
         <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead><tr><th style={th}>Emisión</th><th style={th}>Documento</th>{!uid && <th style={th}>Proyecto</th>}<th style={th}>Cliente</th><th style={th}>EDP</th><th style={th}>Cuenta</th><th style={{ ...th, textAlign: 'right' }}>Por cobrar (bruto)</th><th style={{ ...th, textAlign: 'right' }}>Días</th><th style={th}>Antigüedad</th><th style={th}>Vence</th><th style={th} /></tr></thead>
+          <thead><tr><th style={th}>Emisión</th><th style={th}>Documento</th>{!uid && <th style={th}>Proyecto</th>}<th style={th}>Cliente</th><th style={th}>EDP</th><th style={th}>Cuenta</th><th style={{ ...th, textAlign: 'right' }}>Por cobrar (neto)</th><th style={{ ...th, textAlign: 'right' }}>Días</th><th style={th}>Antigüedad</th><th style={th}>Vence</th><th style={th} /></tr></thead>
           <tbody>{lista.map(f => <tr key={f.doc.key} style={{ opacity: f.c.pagada ? 0.55 : 1 }}>
             <td style={td}>{fechaCL(f.doc.fecha)}</td><td style={td}>{f.doc.tipo ? `${f.doc.tipo} ${f.doc.folio || ''}`.replace('ELECTRONICA', 'ELEC.') : '—'}</td>{!uid && <td style={{ ...td, fontSize: 12 }}>{f.unidad}</td>}
             <td style={{ ...td, fontSize: 12 }}>{f.doc.nombre || ''}</td><td style={{ ...td, fontSize: 12 }}>{f.edp}</td>
             <td style={td}><span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 99, background: f.c.factoring ? '#ede9fe' : '#eff6ff', color: f.c.factoring ? '#5b21b6' : AZUL, whiteSpace: 'nowrap' }}>{f.cuenta}</span></td>
-            <td style={der}>{f.c.pagada ? '—' : $(f.c.saldo)}</td><td style={der}>{f.dias}</td>
+            <td style={der}>{f.c.pagada ? '—' : $(f.c.saldoNeto)}</td><td style={der}>{f.dias}</td>
             <td style={{ ...td, fontSize: 12, color: COLOR_BANDA[bandaCobro(f.dias)], whiteSpace: 'nowrap' }}>{f.c.pagada ? <span style={{ color: '#067647' }}>✓ Pagada{f.c.fechaPago ? ' ' + fechaCL(f.c.fechaPago) : ''}</span> : BANDAS_COBRO[bandaCobro(f.dias)]}</td>
             <td style={{ ...td, fontSize: 12, whiteSpace: 'nowrap', color: f.c.vencida ? '#b42318' : undefined }}>{fechaCL(f.c.vence)}</td>
             <td style={{ ...td, whiteSpace: 'nowrap' }}>{f.c.pagada ? (f.c.manual ? <button onClick={() => marcar(f, false)} style={{ ...btn(false), padding: '2px 8px', fontSize: 11 }}>Deshacer</button> : <span style={{ fontSize: 11, color: '#667085' }}>Cobrada en Kame</span>) : <button onClick={() => marcar(f, true)} title={f.c.factoring ? 'El cliente ya pagó al factoring' : 'El cliente ya pagó'} style={{ ...btn(true), padding: '2px 8px', fontSize: 11 }}>Marcar pagada</button>}</td></tr>)}
             {lista.length === 0 && <tr><td style={td} colSpan={11}>No hay facturas con ese filtro.</td></tr>}</tbody></table></div>
       </div>
       {calc.sinDato.length > 0 && <div style={card}>
-        <p style={{ fontSize: 12, color: '#667085', margin: 0 }}><b>{calc.sinDato.length} facturas antiguas</b> (por ${$(calc.sinDato.reduce((t, f) => t + f.c.saldo, 0))} bruto) no aparecen en las cuentas por cobrar de Kame, por eso no se cuentan arriba (suelen ser facturas anuladas o ya regularizadas). <button onClick={() => setVerSinDato(v => !v)} style={{ ...btn(false), padding: '1px 8px', fontSize: 11 }}>{verSinDato ? 'Ocultar' : 'Ver cuáles'}</button></p>
-        {verSinDato && <div style={{ marginTop: 6 }}>{calc.sinDato.map(f => <div key={f.doc.key} style={{ fontSize: 12, padding: '3px 0', borderBottom: '1px solid #eaecf0', display: 'flex', gap: 10 }}><span style={{ width: 80 }}>{fechaCL(f.doc.fecha)}</span><span style={{ width: 180 }}>{f.doc.tipo} {f.doc.folio}</span><span style={{ flex: 1, color: '#667085' }}>{f.unidad} · {f.doc.nombre}</span><span>${$(f.c.saldo)}</span></div>)}</div>}
+        <p style={{ fontSize: 12, color: '#667085', margin: 0 }}><b>{calc.sinDato.length} facturas antiguas</b> (por ${$(calc.sinDato.reduce((t, f) => t + f.c.saldoNeto, 0))} neto) no aparecen en las cuentas por cobrar de Kame, por eso no se cuentan arriba (suelen ser facturas anuladas o ya regularizadas). <button onClick={() => setVerSinDato(v => !v)} style={{ ...btn(false), padding: '1px 8px', fontSize: 11 }}>{verSinDato ? 'Ocultar' : 'Ver cuáles'}</button></p>
+        {verSinDato && <div style={{ marginTop: 6 }}>{calc.sinDato.map(f => <div key={f.doc.key} style={{ fontSize: 12, padding: '3px 0', borderBottom: '1px solid #eaecf0', display: 'flex', gap: 10 }}><span style={{ width: 80 }}>{fechaCL(f.doc.fecha)}</span><span style={{ width: 180 }}>{f.doc.tipo} {f.doc.folio}</span><span style={{ flex: 1, color: '#667085' }}>{f.unidad} · {f.doc.nombre}</span><span>${$(f.c.saldoNeto)}</span></div>)}</div>}
       </div>}
       <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>Fuente: cuentas por cobrar de Kame (las facturas sin centro de costo salen como «Sin proyecto asignado» en la vista de todos los proyectos){calc.sync ? ` (sincronizadas el ${fechaCL(calc.sync)})` : ''}, EDP y marcas de pago de este sistema. Las notas de crédito ya vienen descontadas en el saldo de cada factura.</p>
     </div>

@@ -415,7 +415,7 @@ export async function POST(req: NextRequest) {
         const { error } = await supabaseAdmin.from('fin_asientos').upsert(filas.slice(i, i + 500), { onConflict: 'kame_id' })
         if (error) return NextResponse.json({ error: 'No se pudo guardar: ' + error.message }, { status: 500 })
       }
-      return NextResponse.json({ ok: true, lineas: items.length, guardadas: filas.length, hayMas: items.length >= 1000, unidadesNuevas: faltan.length, descartadas: descartadas.size })
+      return NextResponse.json({ ok: true, lineas: items.length, guardadas: filas.length, hayMas: items.length >= 1000, unidadesNuevas: faltan.length, descartadas: descartadas.size, descartadasNombres: [...descartadas] })
     }
     if (b.accion === 'paginar') {
       const t = await obtenerToken()

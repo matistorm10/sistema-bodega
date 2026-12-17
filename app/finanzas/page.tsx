@@ -1733,17 +1733,17 @@ function ConexionKame() {
       for (let [y, m] = mDesde.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= mHasta; m++) { if (m > 12) { m = 1; y++ } meses.push(`${y}-${String(m).padStart(2, '0')}`); if (meses.length > 36) break }
       for (const mes of meses) {
         const [y, m] = mes.split('-').map(Number); const fin = new Date(y, m, 0).getDate()
-        let total = 0, guardadas = 0
+        let total = 0, guardadas = 0; const sinUnidad = new Set<string>()
         for (let page = 1; page <= 40; page++) {
           setLog(l => [...l.filter(x => !x.startsWith(mes + ':')), `${mes}: página ${page}…`])
           const { data: { session } } = await supabase.auth.getSession()
           const r = await fetch('/api/finanzas/kame', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify({ accion: 'sync_pagina', desde: `${mes}-01`, hasta: `${mes}-${fin}`, page }) })
           const j = await r.json()
           if (!r.ok) throw new Error(`${mes} página ${page}: ${j.error || r.status}`)
-          total += j.lineas; guardadas += j.guardadas
+          total += j.lineas; guardadas += j.guardadas; (j.descartadasNombres || []).forEach((n: string) => sinUnidad.add(n))
           if (!j.hayMas) break
         }
-        setLog(l => [...l.filter(x => !x.startsWith(mes + ':')), `${mes}: listo · ${total} líneas leídas, ${guardadas} de ingresos/costos guardadas`])
+        setLog(l => [...l.filter(x => !x.startsWith(mes + ':')), `${mes}: listo · ${total} líneas leídas, ${guardadas} de ingresos/costos guardadas${sinUnidad.size ? ` · ⚠ centros de Kame sin unidad con ese nombre exacto (sus líneas NO se guardaron): ${[...sinUnidad].join(', ')}` : ''}`])
       }
     } catch (e: any) { setLog(l => [...l, 'Error: ' + e.message]) }
     setOcupado(false)

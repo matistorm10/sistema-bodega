@@ -903,7 +903,7 @@ const claveDocVenta = (x: any) => x.folio ? claveCxc(x.rut, x.tipo, x.folio) : x
 // (Kame la rebaja cuando el factoring nos adelanta el dinero): sigue por cobrar, pero al factoring, hasta que el administrador marque que el cliente pagó.
 // Solo cuenta como factoring el EDP que se marcó «Factorizado» en Ingresos (Kame no informa cuándo el cliente le pagó al factoring).
 function cobroVenta(x: any, kame: any, man: any, edp: any) {
-  const hoy = hoyISO(); const vence: string = man?.vence || sumarDias(x.fecha, PLAZO_COBRO)
+  const hoy = hoyISO(); const vence: string = man?.vence || (edp?.factorizado && edp?.factoring_vence) || sumarDias(x.fecha, PLAZO_COBRO)
   const factoring: string | null = edp?.factorizado ? (edp.factoring || 'Factoring sin elegir') : null
   const bruto = kame ? Number(kame.total) : Math.round(x.monto * 1.19)
   if (man?.pagada) return { txt: 'Pagada', color: '#067647', bg: '#d1fae5', saldo: 0, saldoNeto: 0, bruto, vencida: false, pagada: true, vence, fechaPago: man.fecha_pago as string | null, manual: true, factoring }
@@ -992,7 +992,14 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
   const FACTORINGS = ['PRIMUS CAPITAL S.A.', 'Factoring Security S.A.', 'ACF CAPITAL S.A.']   // empresas de factoring con las que ya hemos operado (por defecto)
   const opcionesFactoring = [...new Set([...FACTORINGS, ...I.edps.map(x => x.factoring).filter(Boolean)])]
   const cambiarFactoring = async (x: any, factorizado: boolean, factoring: string | null) => {
-    const { error } = await supabase.from('fin_edp').update({ factorizado, factoring: factorizado ? factoring : null }).eq('id', x.id)
+    const { error } = await supabase.from('fin_edp').update(factorizado ? { factorizado, factoring } : { factorizado, factoring: null, factoring_fecha: null, factoring_dias: null, factoring_vence: null }).eq('id', x.id)
+    if (!err(error)) I.cargar()
+  }
+  // Condiciones del factoring: fecha de cesión + plazo en días = vencimiento exacto
+  const guardarCondFactoring = async (x: any, parche: { fecha?: string | null, dias?: number | null }) => {
+    const fecha = parche.fecha !== undefined ? parche.fecha : (x.factoring_fecha || null); const dias = parche.dias !== undefined ? parche.dias : (x.factoring_dias ?? null)
+    const f = fecha || (dias ? hoyISO() : null)
+    const { error } = await supabase.from('fin_edp').update({ factoring_fecha: f, factoring_dias: dias, factoring_vence: f && dias ? sumarDias(f, dias) : null }).eq('id', x.id)
     if (!err(error)) I.cargar()
   }
   const elegirFactoring = (x: any, v: string) => {
@@ -1084,7 +1091,12 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
                     : <span style={{ fontSize: 12 }}><span style={{ color: c.vencida ? '#b42318' : undefined, fontWeight: c.vencida ? 600 : undefined }}>{fechaCL(c.vence)}</span> <button onClick={() => { if (pend.length > 1 && !confirm(`El EDP N°${x.numero} tiene ${pend.length} facturas sin pagar. ¿Marcarlas todas como pagadas?`)) return; marcarPagada(pend, true) }} title="Marcar como pagada por el cliente" style={{ ...btn(true), padding: '2px 8px', fontSize: 11 }}>Marcar pagada</button></span> })()}</td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>
                   <button onClick={() => cambiarFactoring(x, !x.factorizado, x.factorizado ? null : (x.factoring || null))} title="Marca si este EDP se cedió a una empresa de factoring" style={{ ...btn(!!x.factorizado), padding: '3px 10px', fontSize: 12, background: x.factorizado ? '#7c3aed' : '#fff' }}>{x.factorizado ? '✓ Factorizado' : 'Factorizado'}</button>
-                  {x.factorizado && <div><select value={x.factoring || ''} onChange={ev => elegirFactoring(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, marginTop: 4, maxWidth: 190 }}><option value="">Elegir factoring…</option>{opcionesFactoring.map(f => <option key={f} value={f}>{f}</option>)}<option value="__otro">Otro…</option></select></div>}
+                  {x.factorizado && <div><select value={x.factoring || ''} onChange={ev => elegirFactoring(x, ev.target.value)} style={{ ...inp, padding: '3px 6px', fontSize: 12, marginTop: 4, maxWidth: 190 }}><option value="">Elegir factoring…</option>{opcionesFactoring.map(f => <option key={f} value={f}>{f}</option>)}<option value="__otro">Otro…</option></select>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4, fontSize: 11, color: '#475467' }}>
+                      <label>Cesión <input type="date" value={x.factoring_fecha || ''} onChange={ev => guardarCondFactoring(x, { fecha: ev.target.value || null })} style={{ ...inp, padding: '1px 4px', fontSize: 11 }} /></label>
+                      <label>Plazo <input key={x.id + '-d-' + (x.factoring_dias ?? '')} type="number" min={0} defaultValue={x.factoring_dias ?? ''} placeholder="días" onBlur={ev => { const v = ev.target.value === '' ? null : Math.max(0, Math.round(Number(ev.target.value))); if (v !== (x.factoring_dias ?? null)) guardarCondFactoring(x, { dias: v }) }} style={{ ...inp, padding: '1px 4px', fontSize: 11, width: 56 }} /> días</label>
+                      {x.factoring_vence ? <b style={{ color: x.factoring_vence < hoyISO() && !I.cobroEdp(x.id)?.pagada ? '#b42318' : '#5b21b6' }}>Vence {fechaCL(x.factoring_vence)}</b> : <span style={{ color: '#98a2b3' }}>escribe los días y se calcula el vencimiento</span>}
+                    </div></div>}
                 </td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}><button onClick={() => { setEEdit(x.id); setFe({ numero: x.numero, descripcion: x.descripcion || '', oc: x.orden_compra || '', contrato_id: x.contrato_id || '', monto: String(Math.round(Number(x.monto))), avance: x.avance_pct != null ? String(x.avance_pct) : '', fecha: x.fecha_presentacion || '' }) }} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Editar</button> <button onClick={() => borrarEdp(x)} style={{ ...btn(false), padding: '3px 8px', fontSize: 12 }}>Borrar</button></td></tr>,
                 ...(abiertos[x.id] ? [<tr key={x.id + 'det'}><td style={{ ...td, background: '#f8fafc' }} colSpan={12}>

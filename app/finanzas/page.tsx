@@ -320,33 +320,6 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
           </div>)
       })()}
       {base.length > 0 && (() => {
-        const claves = [...mesesVenc.map(m => 'vm:' + m), ...mesesBarra.map(m => 'm:' + m), 'mas', 'sin']
-        const et = (k: string) => k.startsWith('vm:') ? nombreMesCorto(k.slice(3)) : k === 'mas' ? 'Más adelante' : k === 'sin' ? 'Sin venc.' : nombreMesCorto(k.slice(2))
-        const color = (k: string, i: number) => k.startsWith('vm:') ? '#b42318' : k === 'sin' ? '#98a2b3' : k === 'mas' ? '#667085' : i === mesesVenc.length ? '#b54708' : AZUL
-        const barras = claves.map((k, i) => { const l = base.filter(d => tramoMesDe(venceDe(d)) === k); return { k, et: et(k), c: color(k, i), v: suma(l), n: l.length } })
-        const max = Math.max(...barras.map(b => b.v), 1); const W = 1040, H = 190, base0 = 150, bw = W / barras.length
-        const corto = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace('.', ',')} M` : n >= 1e3 ? `$${Math.round(n / 1e3)} mil` : `$${Math.round(n)}`
-        return (
-          <div style={card}>
-            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2 }}>Cuánto hay que pagar, por mes</div>
-            <div style={{ fontSize: 12, color: '#667085', marginBottom: 6 }}>Toca una barra para ver solo esas facturas. Se agrupa por el mes en que vencen. Las barras rojas son lo ya vencido, un mes por barra; en el mes actual solo cuenta lo que vence desde hoy.</div>
-            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Monto por pagar por mes de vencimiento">
-              <line x1="0" x2={W} y1={base0} y2={base0} stroke="#eaecf0" />
-              {barras.map((b, i) => { const h = b.v > 0 ? Math.max(3, (b.v / max) * (base0 - 26)) : 0; const x = i * bw + bw * 0.16; const w = bw * 0.68; const act = mesBarra === b.k
-                return (
-                  <g key={b.k} onClick={() => { setTramo(''); setMesBarra(act ? '' : b.k) }} style={{ cursor: b.v > 0 ? 'pointer' : 'default' }} opacity={mesBarra && !act ? 0.35 : 1}>
-                    <title>{`${b.et}: $${$(b.v)} · ${b.n} facturas`}</title>
-                    <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
-                    {h > 0 && <rect x={x} y={base0 - h} width={w} height={h} rx={4} fill={b.c} />}
-                    {b.v > 0 && <text x={x + w / 2} y={base0 - h - 6} textAnchor="middle" fontSize="12" fontWeight="600" fill="#344054">{corto(b.v)}</text>}
-                    <text x={x + w / 2} y={base0 + 16} textAnchor="middle" fontSize={barras.length > 13 ? 9 : 11} fill={act ? '#101828' : '#667085'} fontWeight={act ? 700 : 400}>{b.et}</text>
-                    <text x={x + w / 2} y={base0 + 31} textAnchor="middle" fontSize="10" fill="#98a2b3">{b.n > 0 ? `${b.n} fact.` : ''}</text>
-                  </g>) })}
-            </svg>
-            {mesBarra && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setMesBarra('')}>Quitar filtro del gráfico</button>}
-          </div>)
-      })()}
-      {base.length > 0 && (() => {
         const m = new Map<string, { k: string, n: string, v: number, c: number }>()
         base.forEach(d => { const k = clavePareto(d); const o = m.get(k) || { k, n: paretoDim === 'prov' ? nombreProv(d) : k, v: 0, c: 0 }; o.v += d.saldo; o.c++; m.set(k, o) })
         const arr = [...m.values()].sort((a, b) => b.v - a.v); const total = arr.reduce((t, x) => t + x.v, 0) || 1

@@ -6,6 +6,7 @@ import { fondoPagina } from '@/lib/theme'
 import { useUsuarioActual } from '@/lib/useUsuarioActual'
 import { traerTodo } from '@/lib/operaciones'
 import { generarExcelPagos, descargarBlob, type ItemPago } from '@/lib/excelPagos'
+import { generarExcelPorPagar } from '@/lib/excelPorPagar'
 
 const AZUL = '#1B4F9C'
 const miles = (d: string) => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
@@ -95,7 +96,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const [asientos, setAsientos] = useState<any[]>([]); const [ficha, setFicha] = useState<Record<string, { plazo_dias: number | null, condiciones: string | null, cupo: number | null }>>({})
   const [notas, setNotas] = useState<Record<string, string>>({}); const [lotes, setLotes] = useState<Lote[]>([])
   const [busca, setBusca] = useState(''); const [proyecto, setProyecto] = useState(''); const [banda, setBanda] = useState<'todas' | 'vencido' | 'semana' | 'mes' | 'mas' | 'sin'>('todas')
-  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState('')
+  const [vista, setVista] = useState<'facturas' | 'proveedores'>('facturas'); const [hasta, setHasta] = useState(''); const [tramo, setTramo] = useState(''); const [mesBarra, setMesBarra] = useState('')
   const [ocultarEnviadas, setOcultarEnviadas] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set()); const [abierto, setAbierto] = useState<string | null>(null)
   const [loteId, setLoteId] = useState<string | null>(null); const [destino, setDestino] = useState('')
@@ -134,6 +135,10 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const dias = (v: string | null) => v ? Math.round((new Date(v + 'T00:00:00Z').getTime() - new Date(hoy + 'T00:00:00Z').getTime()) / 86400000) : null
   const bandaDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'vencido' : d <= 7 ? 'semana' : d <= 30 ? 'mes' : 'mas' }
   const tramoDe = (v: string | null) => { const d = dias(v); return d === null ? 'sin' : d < 0 ? 'v' : d >= 56 ? 'mas' : 'w' + Math.floor(d / 7) }
+  // Barras por mes: Vencido, los 6 meses desde el actual, «más adelante» y sin vencimiento
+  const mesesBarra = useMemo(() => Array.from({ length: 6 }, (_, i) => { const x = new Date(hoy + 'T00:00:00Z'); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() + i); return x.toISOString().slice(0, 7) }), [hoy])
+  const tramoMesDe = (v: string | null) => { if (!v) return 'sin'; if (dias(v)! < 0) return 'v'; const m = v.slice(0, 7); return mesesBarra.includes(m) ? 'm:' + m : 'mas' }
+  const nombreMesCorto = (m: string) => { const [y, mm] = m.split('-').map(Number); return ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][mm - 1] + ' ' + y }
   const proyDe = (d: Doc) => proy[`${d.rut}|${d.folio}`] || ''
   const nombreProv = (d: Doc) => d.razon || d.rut
   const enLote = useMemo(() => { const m = new Map<string, Lote>(); [...lotes].reverse().forEach(l => (l.items || []).forEach(i => m.set(i.clave, l))); return m }, [lotes])
@@ -143,7 +148,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const base = pendientes.filter(d => (!q || `${d.razon || ''} ${d.rut} ${d.folio} ${notas[d.rut] || ''}`.toLowerCase().includes(q)) && (!proyecto || proyDe(d).includes(proyecto)) && (!ocultarEnviadas || !enLote.has(d.clave)))
   const suma = (l: Doc[]) => l.reduce((t, d) => t + d.saldo, 0)
   const porBanda = (b: string) => base.filter(d => bandaDe(venceDe(d)) === b)
-  const lista = base.filter(d => (banda === 'todas' || bandaDe(venceDe(d)) === banda) && (!tramo || tramoDe(venceDe(d)) === tramo) && (!hasta || (venceDe(d) || '9999') <= hasta)).sort((a, b) => (venceDe(a) || '9999').localeCompare(venceDe(b) || '9999') || b.saldo - a.saldo)
+  const lista = base.filter(d => (banda === 'todas' || bandaDe(venceDe(d)) === banda) && (!tramo || tramoDe(venceDe(d)) === tramo) && (!mesBarra || tramoMesDe(venceDe(d)) === mesBarra) && (!hasta || (venceDe(d) || '9999') <= hasta)).sort((a, b) => (venceDe(a) || '9999').localeCompare(venceDe(b) || '9999') || b.saldo - a.saldo)
   const provs = useMemo(() => { const m = new Map<string, { rut: string, razon: string, docs: Doc[] }>(); lista.forEach(d => { const o = m.get(d.rut) || { rut: d.rut, razon: nombreProv(d), docs: [] }; o.docs.push(d); m.set(d.rut, o) }); return [...m.values()].sort((a, b) => suma(b.docs) - suma(a.docs)) }, [lista]) // eslint-disable-line react-hooks/exhaustive-deps
   const porClave = useMemo(() => new Map(pendientes.map(d => [d.clave, d])), [docs]) // eslint-disable-line react-hooks/exhaustive-deps
   const seleccionadas = [...sel].map(c => porClave.get(c)).filter((d): d is Doc => !!d)
@@ -154,6 +159,17 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
   const fecha = (v: string | null) => v ? v.split('-').reverse().join('-') : '—'
   const estado = (v: string | null) => { const d = dias(v); if (d === null) return <span style={{ color: '#667085' }}>sin vencimiento</span>; if (d < 0) return <span style={{ color: '#b42318', fontWeight: 600 }}>vencida hace {-d} d</span>; if (d === 0) return <span style={{ color: '#b54708', fontWeight: 600 }}>vence hoy</span>; return <span style={{ color: d <= 7 ? '#b54708' : '#667085' }}>en {d} d</span> }
   const bandas: [typeof banda, string, string][] = [['vencido', 'Vencido', '#b42318'], ['semana', 'Vence en 7 días', '#b54708'], ['mes', 'Entre 8 y 30 días', '#344054'], ['mas', 'Más adelante', '#344054'], ['sin', 'Sin vencimiento', '#667085']]
+
+  const descargarExcel = async () => {
+    const etSemana = (k: string, i: number) => k === 'v' ? 'Vencido' : k === 'mas' ? 'Más de 8 semanas' : k === 'sin' ? 'Sin vencimiento' : `Semana ${fecha(sumaDias(hoy, i * 7))} al ${fecha(sumaDias(hoy, i * 7 + 6))}`
+    const clavesS = ['v', ...Array.from({ length: 8 }, (_, i) => 'w' + i), 'mas', 'sin']
+    const semanas = clavesS.map((k, i) => { const l = base.filter(d => tramoDe(venceDe(d)) === k); return { etiqueta: etSemana(k, i - 1), monto: suma(l), n: l.length } })
+    const clavesM = ['v', ...mesesBarra.map(m => 'm:' + m), 'mas', 'sin']
+    const meses = clavesM.map(k => { const l = base.filter(d => tramoMesDe(venceDe(d)) === k); return { etiqueta: k === 'v' ? 'Vencido' : k === 'mas' ? 'Más adelante' : k === 'sin' ? 'Sin vencimiento' : nombreMesCorto(k.slice(2)), monto: suma(l), n: l.length } })
+    const filas = base.map(d => { const v = venceDe(d); const n = dias(v); const l = enLote.get(d.clave); return { vence: v, estado: n === null ? 'sin vencimiento' : n < 0 ? `vencida hace ${-n} d` : n === 0 ? 'vence hoy' : `en ${n} d`, proveedor: nombreProv(d), rut: d.rut, documento: d.documento.toLowerCase(), folio: d.folio, centro: proyDe(d) || 'Sin centro de costo', emision: d.fecha, total: d.total, pagado: d.pagado, saldo: d.saldo, lote: l ? `Lote ${l.numero} (${l.estado})` : '' } })
+    const { blob, nombre } = await generarExcelPorPagar(filas, semanas, meses, { fecha: hoy, filtro: [proyecto && `Centro de costo: ${proyecto}`, q && `Búsqueda: ${busca}`, ocultarEnviadas && 'Sin las ya enviadas a pago'].filter(Boolean).join(' · ') || undefined })
+    descargarBlob(blob, nombre)
+  }
 
   // ── Lote de pago ──
   const itemDe = (d: Doc): ItemPago => ({ clave: d.clave, rut: d.rut, proveedor: nombreProv(d), documento: d.documento.toLowerCase(), folio: d.folio, emision: d.fecha, vence: venceDe(d), monto: d.saldo, centro: proyDe(d) || 'Sin centro de costo' })
@@ -288,7 +304,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
               <line x1="0" x2={W} y1={base0} y2={base0} stroke="#eaecf0" />
               {barras.map((b, i) => { const h = b.v > 0 ? Math.max(3, (b.v / max) * (base0 - 26)) : 0; const x = i * bw + bw * 0.16; const w = bw * 0.68; const act = tramo === b.k
                 return (
-                  <g key={b.k} onClick={() => setTramo(act ? '' : b.k)} style={{ cursor: b.v > 0 ? 'pointer' : 'default' }} opacity={tramo && !act ? 0.35 : 1}>
+                  <g key={b.k} onClick={() => { setMesBarra(''); setTramo(act ? '' : b.k) }} style={{ cursor: b.v > 0 ? 'pointer' : 'default' }} opacity={tramo && !act ? 0.35 : 1}>
                     <title>{`${b.et}: $${$(b.v)} · ${b.n} facturas`}</title>
                     <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
                     {h > 0 && <rect x={x} y={base0 - h} width={w} height={h} rx={4} fill={b.c} />}
@@ -300,6 +316,33 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
             {tramo && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setTramo('')}>Quitar filtro del gráfico</button>}
           </div>)
       })()}
+      {base.length > 0 && (() => {
+        const claves = ['v', ...mesesBarra.map(m => 'm:' + m), 'mas', 'sin']
+        const et = (k: string) => k === 'v' ? 'Vencido' : k === 'mas' ? 'Más adelante' : k === 'sin' ? 'Sin venc.' : nombreMesCorto(k.slice(2))
+        const color = (k: string, i: number) => k === 'v' ? '#b42318' : k === 'sin' ? '#98a2b3' : k === 'mas' ? '#667085' : i === 1 ? '#b54708' : AZUL
+        const barras = claves.map((k, i) => { const l = base.filter(d => tramoMesDe(venceDe(d)) === k); return { k, et: et(k), c: color(k, i), v: suma(l), n: l.length } })
+        const max = Math.max(...barras.map(b => b.v), 1); const W = 1040, H = 190, base0 = 150, bw = W / barras.length
+        const corto = (n: number) => n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace('.', ',')} M` : n >= 1e3 ? `$${Math.round(n / 1e3)} mil` : `$${Math.round(n)}`
+        return (
+          <div style={card}>
+            <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 2 }}>Cuánto hay que pagar, por mes</div>
+            <div style={{ fontSize: 12, color: '#667085', marginBottom: 6 }}>Toca una barra para ver solo esas facturas. Se agrupa por el mes en que vencen; lo ya vencido va aparte y el mes actual cuenta desde hoy.</div>
+            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Monto por pagar por mes de vencimiento">
+              <line x1="0" x2={W} y1={base0} y2={base0} stroke="#eaecf0" />
+              {barras.map((b, i) => { const h = b.v > 0 ? Math.max(3, (b.v / max) * (base0 - 26)) : 0; const x = i * bw + bw * 0.16; const w = bw * 0.68; const act = mesBarra === b.k
+                return (
+                  <g key={b.k} onClick={() => { setTramo(''); setMesBarra(act ? '' : b.k) }} style={{ cursor: b.v > 0 ? 'pointer' : 'default' }} opacity={mesBarra && !act ? 0.35 : 1}>
+                    <title>{`${b.et}: $${$(b.v)} · ${b.n} facturas`}</title>
+                    <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+                    {h > 0 && <rect x={x} y={base0 - h} width={w} height={h} rx={4} fill={b.c} />}
+                    {b.v > 0 && <text x={x + w / 2} y={base0 - h - 6} textAnchor="middle" fontSize="12" fontWeight="600" fill="#344054">{corto(b.v)}</text>}
+                    <text x={x + w / 2} y={base0 + 16} textAnchor="middle" fontSize="11" fill={act ? '#101828' : '#667085'} fontWeight={act ? 700 : 400}>{b.et}</text>
+                    <text x={x + w / 2} y={base0 + 31} textAnchor="middle" fontSize="10" fill="#98a2b3">{b.n > 0 ? `${b.n} fact.` : ''}</text>
+                  </g>) })}
+            </svg>
+            {mesBarra && <button style={{ ...btn(false), marginTop: 4 }} onClick={() => setMesBarra('')}>Quitar filtro del gráfico</button>}
+          </div>)
+      })()}
       <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar proveedor, RUT o folio" style={{ ...inp, width: 240 }} />
         <select value={proyecto} onChange={e => setProyecto(e.target.value)} style={inp}><option value="">Todos los centros de costo</option>{nombresProy.map(n => <option key={n} value={n}>{n}</option>)}</select>
@@ -307,6 +350,7 @@ function PorPagar({ unidades }: { unidades: Unidad[] }) {
         {hasta && <button style={btn(false)} onClick={() => setHasta('')}>Quitar fecha</button>}
         <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={ocultarEnviadas} onChange={e => setOcultarEnviadas(e.target.checked)} /> Ocultar las ya enviadas a pago</label>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          <button style={btn(false)} onClick={descargarExcel} title="Descarga todas las facturas por pagar (según búsqueda y centro de costo) con resumen por semana y por mes" disabled={base.length === 0}>⬇ Descargar Excel</button>
           <button style={btn(false)} onClick={() => { setMsg(''); setModal('lotes') }}>Lotes enviados ({lotes.length})</button>
           <button style={btn(vista === 'facturas')} onClick={() => setVista('facturas')}>Por factura</button>
           <button style={btn(vista === 'proveedores')} onClick={() => setVista('proveedores')}>Por proveedor</button>

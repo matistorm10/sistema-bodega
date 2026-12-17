@@ -23,7 +23,7 @@ const td: React.CSSProperties = { fontSize: 13, padding: '6px 8px', borderBottom
 const der: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }
 
 type Unidad = { id: string, nombre: string, grupo: string | null, activa: boolean, monto_contrato_base: number, presupuesto_desde?: string | null, presupuesto_hasta?: string | null }
-type Pestana = 'unidades' | 'presupuesto' | 'ingresos' | 'resultado' | 'kame' | 'matriz' | 'porpagar'
+type Pestana = 'unidades' | 'presupuesto' | 'ingresos' | 'resultado' | 'kame' | 'matriz' | 'porpagar' | 'porcobrar'
 
 export default function Finanzas() {
   const { usuario, cargando } = useUsuarioActual()
@@ -53,7 +53,7 @@ export default function Finanzas() {
   const matriz = unidades.find(esMatriz)
   const activas = unidades.filter(u => u.activa && !esMatriz(u))
   const proyectoId = activas.some(u => u.id === proyecto) ? proyecto : ''
-  const tabsProy: [Pestana, string][] = [['resultado', 'Resultado'], ['ingresos', 'Ingresos'], ['presupuesto', 'Presupuesto'], ['porpagar', 'Por pagar']]
+  const tabsProy: [Pestana, string][] = [['resultado', 'Resultado'], ['ingresos', 'Ingresos'], ['presupuesto', 'Presupuesto'], ['porcobrar', 'Por cobrar'], ['porpagar', 'Por pagar']]
   const tabsConf: [Pestana, string][] = [['unidades', 'Unidades y catálogo'], ['kame', 'Conexión Kame']]
   return (
     <main style={fondoPagina}>
@@ -62,7 +62,7 @@ export default function Finanzas() {
         {tab !== 'matriz' && tab !== 'unidades' && tab !== 'kame' && tab !== 'porpagar' && <div style={{ ...card, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>Centro de costo</span>
           <select value={proyectoId} onChange={e => setProyecto(e.target.value)} style={{ ...inp, minWidth: 340, fontWeight: 600 }}><option value="">Todos los proyectos (resumen)</option>{activas.map(u => <option key={u.id} value={u.id}>{u.nombre}</option>)}</select>
-          <span style={{ fontSize: 12, color: '#667085' }}>Lo que elijas aquí se usa en Resultado, Ingresos y Presupuesto.</span>
+          <span style={{ fontSize: 12, color: '#667085' }}>Lo que elijas aquí se usa en Resultado, Ingresos, Presupuesto y Por cobrar.</span>
         </div>}
         <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -77,6 +77,7 @@ export default function Finanzas() {
         {tab === 'unidades' && <Unidades unidades={unidades} recargar={cargarUnidades} />}
         {tab === 'presupuesto' && <Presupuesto unidades={activas} uid={proyectoId} recargar={cargarUnidades} />}
         {tab === 'ingresos' && <Ingresos unidades={activas} uid={proyectoId} />}
+        {tab === 'porcobrar' && <PorCobrar unidades={unidades} uid={proyectoId} />}
         {tab === 'porpagar' && <PorPagar unidades={unidades} />}
         {tab === 'kame' && <ConexionKame />}
         {tab === 'matriz' && matriz && <CasaMatriz unidad={matriz} />}
@@ -898,12 +899,25 @@ const sumarDias = (f: string, n: number) => { const d = new Date(String(f).slice
 const PLAZO_COBRO = 30   // plazo por defecto de nuestras facturas de venta (días desde la emisión)
 const claveDocVenta = (x: any) => x.folio ? claveCxc(x.rut, x.tipo, x.folio) : x.key
 
+// Estado de cobro de una factura de venta. Una factura cedida a factoring NO se da por pagada aunque Kame muestre saldo 0
+// (Kame la rebaja cuando el factoring nos adelanta el dinero): sigue por cobrar, pero al factoring, hasta que el administrador marque que el cliente pagó.
+// Solo cuenta como factoring el EDP que se marcó «Factorizado» en Ingresos (Kame no informa cuándo el cliente le pagó al factoring).
+function cobroVenta(x: any, kame: any, man: any, edp: any) {
+  const hoy = hoyISO(); const vence: string = man?.vence || sumarDias(x.fecha, PLAZO_COBRO)
+  const factoring: string | null = edp?.factorizado ? (edp.factoring || 'Factoring sin elegir') : null
+  const bruto = kame ? Number(kame.total) : Math.round(x.monto * 1.19)
+  if (man?.pagada) return { txt: 'Pagada', color: '#067647', bg: '#d1fae5', saldo: 0, bruto, vencida: false, pagada: true, vence, fechaPago: man.fecha_pago as string | null, manual: true, factoring }
+  if (kame && Math.abs(Number(kame.saldo)) < 1 && !factoring) { const c = estadoCobro(kame); return { ...c, bruto, pagada: true, vence, fechaPago: null as string | null, manual: false, factoring } }
+  const saldo = factoring ? bruto : kame ? Number(kame.saldo) : bruto; const vencida = vence < hoy
+  return { txt: (vencida ? 'Vencida · ' : 'Por cobrar · ') + '$' + Math.round(saldo).toLocaleString('es-CL'), color: vencida ? '#b42318' : '#92400e', bg: vencida ? '#fee4e2' : '#fef3c7', saldo, bruto, vencida, pagada: false, vence, fechaPago: null as string | null, manual: false, factoring }
+}
+
 function docsVenta(ventas: any[], links: any[]) {
   const lk = new Map(links.map(l => [Number(l.kame_id), l]))
   const m = new Map<string, any>()
   ventas.forEach(a => {
     const k = a.doc_folio ? `${a.doc_rut}|${a.doc_tipo}|${a.doc_folio}` : `k${a.kame_id}`
-    const o = m.get(k) || { key: k, fecha: String(a.fecha).slice(0, 10), tipo: a.doc_tipo, folio: a.doc_folio, rut: a.doc_rut, nombre: a.doc_nombre, glosa: String(a.comentario_det || a.comentario || ''), texto: `${a.comentario_det || ''} ${a.comentario || ''}`, monto: 0, ids: [] as number[] }
+    const o = m.get(k) || { key: k, fecha: String(a.fecha).slice(0, 10), tipo: a.doc_tipo, folio: a.doc_folio, rut: a.doc_rut, nombre: a.doc_nombre, unidad_id: a.unidad_id as string | undefined, glosa: String(a.comentario_det || a.comentario || ''), texto: `${a.comentario_det || ''} ${a.comentario || ''}`, monto: 0, ids: [] as number[] }
     o.monto += Number(a.haber) - Number(a.debe); o.ids.push(Number(a.kame_id)); m.set(k, o)
   })
   return [...m.values()].map(o => { const l = lk.get(o.ids[0]); return { ...o, edp_id: (l?.edp_id as string) || null, forzado: !!l && !l.edp_id } }).sort((a, b) => a.fecha.localeCompare(b.fecha))
@@ -937,14 +951,8 @@ function useIngresos(uid: string) {
   const cxcMap = useMemo(() => new Map<string, any>(d.cxc.map((x: any) => [`${x.rut}|${x.documento}|${x.folio}`, x])), [d.cxc])
   const cobrosMap = useMemo(() => new Map<string, any>(d.cobros.map((x: any) => [x.clave, x])), [d.cobros])
   // Cobro de una factura: vence a 30 días de la emisión (se puede cambiar) y el administrador marca si se pagó. Si Kame ya la muestra cobrada, también cuenta como pagada.
-  const cobroDoc = (x: any) => {
-    const man = cobrosMap.get(claveDocVenta(x)); const kame = cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null
-    const vence: string = man?.vence || sumarDias(x.fecha, PLAZO_COBRO); const hoy = hoyISO()
-    if (man?.pagada) return { txt: 'Pagada', color: '#067647', bg: '#d1fae5', saldo: 0, vencida: false, pagada: true, vence, fechaPago: man.fecha_pago as string | null, manual: true }
-    if (kame && Math.abs(Number(kame.saldo)) < 1) { const c = estadoCobro(kame); return { ...c, pagada: true, vence, fechaPago: null as string | null, manual: false } }
-    const saldo = kame ? Number(kame.saldo) : x.monto; const vencida = vence < hoy
-    return { txt: (vencida ? 'Vencida · ' : 'Por cobrar · ') + '$' + Math.round(saldo).toLocaleString('es-CL'), color: vencida ? '#b42318' : '#92400e', bg: vencida ? '#fee4e2' : '#fef3c7', saldo, vencida, pagada: false, vence, fechaPago: null as string | null, manual: false }
-  }
+  const edpMap = useMemo(() => new Map<string, any>(d.edps.map((e: any) => [e.id, e])), [d.edps])
+  const cobroDoc = (x: any) => cobroVenta(x, cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null, cobrosMap.get(claveDocVenta(x)), x.edp_id ? edpMap.get(x.edp_id) : null)
   const cobroEdp = (edpId: string) => { const l = docs.filter(x => x.edp_id === edpId); if (!l.length) return null; const e = l.map(cobroDoc); const pend = e.filter(c => !c.pagada); const saldo = pend.reduce((t, c) => t + c.saldo, 0)
     const vence = pend.length ? pend.map(c => c.vence).sort()[0] : null
     if (!pend.length) return { ...estadoCobro({ saldo: 0 }), parcial: false, vence: null as string | null, pagada: true }
@@ -1120,6 +1128,127 @@ function Ingresos({ unidades, uid }: { unidades: Unidad[], uid: string }) {
 }
 
 // ───────────────────────── Resultado ─────────────────────────
+// ───────────────────────── Por cobrar (cuentas por cobrar con antigüedad: INDELI y factoring) ─────────────────────────
+const BANDAS_COBRO = ['0 a 30 días', '31 a 60 días', 'Más de 60 días']
+const COLOR_BANDA = ['#067647', '#b54708', '#b42318']
+const bandaCobro = (dias: number) => dias <= 30 ? 0 : dias <= 60 ? 1 : 2
+const diasDesde = (f: string) => Math.floor((Date.parse(hoyISO() + 'T12:00:00Z') - Date.parse(String(f).slice(0, 10) + 'T12:00:00Z')) / 86400000)
+
+function PorCobrar({ unidades, uid }: { unidades: Unidad[], uid: string }) {
+  const [d, setD] = useState<{ docs: any[], edps: any[], cxc: any[], cobros: any[] } | null>(null); const [msg, setMsg] = useState('')
+  const [fCuenta, setFCuenta] = useState('todas'); const [fBanda, setFBanda] = useState('todas'); const [verPagadas, setVerPagadas] = useState(false); const [verSinDato, setVerSinDato] = useState(false)
+  const cargar = useCallback(async () => {
+    try {
+      const ventas: any[] = []
+      for (let desde = 0; ; desde += 1000) {
+        let q = supabase.from('fin_asientos').select('kame_id,fecha,cuenta,debe,haber,doc_tipo,doc_folio,doc_rut,doc_nombre,comentario,comentario_det,unidad_id').like('cuenta', '3.%').not('unidad_id', 'is', null).order('kame_id').range(desde, desde + 999)
+        if (uid) q = q.eq('unidad_id', uid)
+        const { data, error } = await q; if (error) throw error
+        ventas.push(...(data || [])); if (!data || data.length < 1000) break
+      }
+      const [links, edps, cxc, cobros] = await Promise.all([traerTodo('fin_edp_asientos', '*', 'kame_id'), traerTodo('fin_edp', '*', 'id'), traerTodo('fin_cxc', '*', 'clave'), traerTodo('fin_factura_cobro', '*', 'clave')])
+      setD({ docs: docsVenta(ventas, links).filter(x => x.folio), edps, cxc, cobros }); setMsg('')
+    } catch (e: any) { setMsg('No se pudo cargar: ' + (e?.message || e)) }
+  }, [uid])
+  useEffect(() => { setD(null); cargar() }, [cargar])
+
+  const calc = useMemo(() => {
+    if (!d) return null
+    const cxcMap = new Map<string, any>(d.cxc.map((x: any) => [`${x.rut}|${x.documento}|${x.folio}`, x])); const cobMap = new Map<string, any>(d.cobros.map((x: any) => [x.clave, x])); const edpMap = new Map<string, any>(d.edps.map((e: any) => [e.id, e]))
+    const nomU = new Map(unidades.map(u => [u.id, u.nombre])); const sync = d.cxc.map((x: any) => String(x.sincronizado_en || '')).sort().pop() || ''
+    const limiteSync = sync ? sumarDias(sync.slice(0, 10), -3) : '0000-00-00'
+    const filas: any[] = []; const sinDato: any[] = []
+    d.docs.forEach(x => {
+      if (/NOTA DE CREDITO/i.test(String(x.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) return   // Kame ya la aplica al saldo de la factura
+      const kame = cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null; const edp = x.edp_id ? edpMap.get(x.edp_id) : null
+      const c = cobroVenta(x, kame, cobMap.get(claveDocVenta(x)), edp)
+      const fila = { doc: x, c, kame: !!kame, unidad: nomU.get(x.unidad_id || '') || '—', edp: edp ? 'EDP ' + edp.numero : 'sin EDP', cuenta: c.factoring ? 'Factoring · ' + c.factoring : 'INDELI', dias: diasDesde(x.fecha) }
+      if (!kame && !c.pagada && x.fecha < limiteSync) sinDato.push(fila); else filas.push(fila)
+    })
+    // Facturas abiertas en Kame que no están ligadas a ningún proyecto (facturas antiguas sin centro de costo): también son plata por cobrar
+    if (!uid) {
+      const claves = new Set(d.docs.map(x => claveDocVenta(x)))
+      d.cxc.forEach((r: any) => {
+        if (!/^(FACTURA|NOTA DE DEBITO)/i.test(String(r.documento || '').toUpperCase()) || Number(r.saldo) < 1) return
+        const k = claveCxc(r.rut, r.documento, r.folio); if (claves.has(k)) return
+        const x = { key: k, fecha: String(r.fecha).slice(0, 10), tipo: r.documento, folio: r.folio, rut: r.rut, nombre: r.razon, monto: 0, ids: [] as number[], edp_id: null, unidad_id: undefined as string | undefined }
+        filas.push({ doc: x, c: cobroVenta(x, r, cobMap.get(k), null), kame: true, unidad: 'Sin proyecto asignado', edp: 'sin EDP', cuenta: 'INDELI', dias: diasDesde(x.fecha) })
+      })
+    }
+    const abiertas = filas.filter(f => !f.c.pagada && Math.abs(f.c.saldo) >= 1)
+    const cuentas = [...new Set(abiertas.map(f => f.cuenta))].sort((a, b) => a === 'INDELI' ? -1 : b === 'INDELI' ? 1 : a.localeCompare(b))
+    const matriz = (llave: (f: any) => string, claves: string[]) => claves.map(k => { const b = [0, 0, 0]; const n = [0, 0, 0]; abiertas.filter(f => llave(f) === k).forEach(f => { const i = bandaCobro(f.dias); b[i] += f.c.saldo; n[i]++ }); return { k, b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } })
+    const porCuenta = matriz(f => f.cuenta, cuentas)
+    const proys = [...new Set(abiertas.map(f => f.unidad))].sort()
+    const porProyecto = matriz(f => f.unidad, proys)
+    const suma = (m: { b: number[], n: number[] }[]) => { const b = [0, 0, 0]; const n = [0, 0, 0]; m.forEach(r => r.b.forEach((v, i) => { b[i] += v; n[i] += r.n[i] })); return { b, n, tot: b[0] + b[1] + b[2], nt: n[0] + n[1] + n[2] } }
+    const indeli = porCuenta.find(r => r.k === 'INDELI')?.tot || 0; const total = suma(porCuenta).tot
+    const vencido = abiertas.filter(f => f.c.vencida).reduce((t, f) => t + f.c.saldo, 0)
+    return { filas, abiertas, sinDato, cuentas, porCuenta, porProyecto, totCuenta: suma(porCuenta), totProy: suma(porProyecto), indeli, factoring: total - indeli, total, vencido, sync }
+  }, [d, unidades, uid])
+
+  const marcar = async (f: any, pagada: boolean) => {
+    const { error } = await supabase.from('fin_factura_cobro').upsert({ clave: claveDocVenta(f.doc), vence: f.c.vence, pagada, fecha_pago: pagada ? hoyISO() : null, actualizado_en: new Date().toISOString() }, { onConflict: 'clave' })
+    if (error) setMsg('No se pudo guardar: ' + error.message); else cargar()
+  }
+  if (msg && !d) return <div style={card}><p style={{ fontSize: 13, color: '#b42318' }}>{msg}</p></div>
+  if (!d || !calc) return <div style={card}><p style={{ fontSize: 13, color: '#999' }}>Cargando…</p></div>
+
+  const tablaBandas = (titulo: string, etiqueta: string, m: typeof calc.porCuenta, t: typeof calc.totCuenta) => (
+    <div style={card}>
+      <h2 style={{ fontSize: 15, margin: '0 0 8px' }}>{titulo}</h2>
+      {m.length === 0 ? <p style={{ fontSize: 13, color: '#067647', margin: 0 }}>No hay facturas por cobrar.</p> :
+        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={th}>{etiqueta}</th>{BANDAS_COBRO.map((b, i) => <th key={b} style={{ ...th, textAlign: 'right', color: COLOR_BANDA[i] }}>{b}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total por cobrar</th><th style={{ ...th, textAlign: 'right' }}>N° facturas</th></tr></thead>
+          <tbody>{m.map(r => <tr key={r.k}><td style={{ ...td, fontWeight: r.k === 'INDELI' ? 600 : 400 }}>{r.k}</td>{r.b.map((v, i) => <td key={i} style={{ ...der, color: v ? COLOR_BANDA[i] : '#98a2b3' }}>{v ? $(v) : '—'}</td>)}<td style={{ ...der, fontWeight: 600 }}>{$(r.tot)}</td><td style={der}>{r.nt}</td></tr>)}
+            <tr><td style={{ ...td, fontWeight: 600 }}>Total</td>{t.b.map((v, i) => <td key={i} style={{ ...der, fontWeight: 600, color: COLOR_BANDA[i] }}>{$(v)}</td>)}<td style={{ ...der, fontWeight: 600 }}>{$(t.tot)}</td><td style={{ ...der, fontWeight: 600 }}>{t.nt}</td></tr></tbody></table></div>}
+    </div>)
+
+  const lista = calc.filas.filter(f => (verPagadas || !f.c.pagada) && (f.c.pagada || Math.abs(f.c.saldo) >= 1) && (fCuenta === 'todas' || f.cuenta === fCuenta) && (fBanda === 'todas' || f.c.pagada || bandaCobro(f.dias) === Number(fBanda))).sort((a, b) => Number(a.c.pagada) - Number(b.c.pagada) || b.dias - a.dias)
+  const sumaLista = lista.filter(f => !f.c.pagada).reduce((t, f) => t + f.c.saldo, 0)
+  return (
+    <div>
+      {msg && <div style={{ ...card, background: '#fff7ed', fontSize: 13 }}>{msg}</div>}
+      <div style={card}>
+        <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Cuentas por cobrar {uid ? '· ' + (unidades.find(u => u.id === uid)?.nombre || '') : '· todos los proyectos'}</h2>
+        <p style={{ fontSize: 12, color: '#667085', margin: '0 0 10px' }}>Montos <b>brutos (con IVA)</b>. La antigüedad se cuenta en días desde la emisión de la factura. Las facturas de un EDP marcado <b>Factorizado</b> (en Ingresos) <b>no se dan por pagadas</b> cuando el factoring nos adelanta el dinero: siguen por cobrar a nombre del factoring hasta que marques que el cliente pagó.</p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 8 }}>
+          <Tarjeta t="Total por cobrar" v={'$' + $(calc.total)} s={`${calc.totCuenta.nt} facturas`} />
+          <Tarjeta t="Por cobrar INDELI" v={'$' + $(calc.indeli)} s="clientes que nos deben a nosotros" />
+          <Tarjeta t="Por cobrar Factoring" v={'$' + $(calc.factoring)} s="facturas cedidas, el cliente aún no paga" />
+          <Tarjeta t="Vencido (más de 30 días)" v={'$' + $(calc.vencido)} s="pasó su fecha de vencimiento" color={calc.vencido > 0 ? '#b42318' : undefined} />
+        </div>
+      </div>
+      {tablaBandas('Antigüedad por cuenta: INDELI y factoring', 'Quién cobra', calc.porCuenta, calc.totCuenta)}
+      {!uid && calc.porProyecto.length > 0 && tablaBandas('Antigüedad por proyecto', 'Proyecto', calc.porProyecto, calc.totProy)}
+      <div style={card}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+          <h2 style={{ fontSize: 15, margin: 0, marginRight: 8 }}>Facturas ({lista.length}) · por cobrar en esta vista: ${$(sumaLista)}</h2>
+          <select value={fCuenta} onChange={e => setFCuenta(e.target.value)} style={inp}><option value="todas">Todas las cuentas</option>{calc.cuentas.map(c => <option key={c} value={c}>{c}</option>)}</select>
+          <select value={fBanda} onChange={e => setFBanda(e.target.value)} style={inp}><option value="todas">Todas las antigüedades</option>{BANDAS_COBRO.map((b, i) => <option key={b} value={i}>{b}</option>)}</select>
+          <label style={{ fontSize: 12, color: '#475467' }}><input type="checkbox" checked={verPagadas} onChange={e => setVerPagadas(e.target.checked)} /> Mostrar también las pagadas</label>
+        </div>
+        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={th}>Emisión</th><th style={th}>Documento</th>{!uid && <th style={th}>Proyecto</th>}<th style={th}>Cliente</th><th style={th}>EDP</th><th style={th}>Cuenta</th><th style={{ ...th, textAlign: 'right' }}>Por cobrar (bruto)</th><th style={{ ...th, textAlign: 'right' }}>Días</th><th style={th}>Antigüedad</th><th style={th}>Vence</th><th style={th} /></tr></thead>
+          <tbody>{lista.map(f => <tr key={f.doc.key} style={{ opacity: f.c.pagada ? 0.55 : 1 }}>
+            <td style={td}>{fechaCL(f.doc.fecha)}</td><td style={td}>{f.doc.tipo ? `${f.doc.tipo} ${f.doc.folio || ''}`.replace('ELECTRONICA', 'ELEC.') : '—'}</td>{!uid && <td style={{ ...td, fontSize: 12 }}>{f.unidad}</td>}
+            <td style={{ ...td, fontSize: 12 }}>{f.doc.nombre || ''}</td><td style={{ ...td, fontSize: 12 }}>{f.edp}</td>
+            <td style={td}><span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 99, background: f.c.factoring ? '#ede9fe' : '#eff6ff', color: f.c.factoring ? '#5b21b6' : AZUL, whiteSpace: 'nowrap' }}>{f.cuenta}</span></td>
+            <td style={der}>{f.c.pagada ? '—' : $(f.c.saldo)}</td><td style={der}>{f.dias}</td>
+            <td style={{ ...td, fontSize: 12, color: COLOR_BANDA[bandaCobro(f.dias)], whiteSpace: 'nowrap' }}>{f.c.pagada ? <span style={{ color: '#067647' }}>✓ Pagada{f.c.fechaPago ? ' ' + fechaCL(f.c.fechaPago) : ''}</span> : BANDAS_COBRO[bandaCobro(f.dias)]}</td>
+            <td style={{ ...td, fontSize: 12, whiteSpace: 'nowrap', color: f.c.vencida ? '#b42318' : undefined }}>{fechaCL(f.c.vence)}</td>
+            <td style={{ ...td, whiteSpace: 'nowrap' }}>{f.c.pagada ? (f.c.manual ? <button onClick={() => marcar(f, false)} style={{ ...btn(false), padding: '2px 8px', fontSize: 11 }}>Deshacer</button> : <span style={{ fontSize: 11, color: '#667085' }}>Cobrada en Kame</span>) : <button onClick={() => marcar(f, true)} title={f.c.factoring ? 'El cliente ya pagó al factoring' : 'El cliente ya pagó'} style={{ ...btn(true), padding: '2px 8px', fontSize: 11 }}>Marcar pagada</button>}</td></tr>)}
+            {lista.length === 0 && <tr><td style={td} colSpan={11}>No hay facturas con ese filtro.</td></tr>}</tbody></table></div>
+      </div>
+      {calc.sinDato.length > 0 && <div style={card}>
+        <p style={{ fontSize: 12, color: '#667085', margin: 0 }}><b>{calc.sinDato.length} facturas antiguas</b> (por ${$(calc.sinDato.reduce((t, f) => t + f.c.saldo, 0))} bruto) no aparecen en las cuentas por cobrar de Kame, por eso no se cuentan arriba (suelen ser facturas anuladas o ya regularizadas). <button onClick={() => setVerSinDato(v => !v)} style={{ ...btn(false), padding: '1px 8px', fontSize: 11 }}>{verSinDato ? 'Ocultar' : 'Ver cuáles'}</button></p>
+        {verSinDato && <div style={{ marginTop: 6 }}>{calc.sinDato.map(f => <div key={f.doc.key} style={{ fontSize: 12, padding: '3px 0', borderBottom: '1px solid #eaecf0', display: 'flex', gap: 10 }}><span style={{ width: 80 }}>{fechaCL(f.doc.fecha)}</span><span style={{ width: 180 }}>{f.doc.tipo} {f.doc.folio}</span><span style={{ flex: 1, color: '#667085' }}>{f.unidad} · {f.doc.nombre}</span><span>${$(f.c.saldo)}</span></div>)}</div>}
+      </div>}
+      <p style={{ fontSize: 12, color: '#667085', margin: '0 0 12px' }}>Fuente: cuentas por cobrar de Kame (las facturas sin centro de costo salen como «Sin proyecto asignado» en la vista de todos los proyectos){calc.sync ? ` (sincronizadas el ${fechaCL(calc.sync)})` : ''}, EDP y marcas de pago de este sistema. Las notas de crédito ya vienen descontadas en el saldo de cada factura.</p>
+    </div>
+  )
+}
+
 const colorAvance = (real: number, ppto: number) => ppto > 0 ? (real / ppto > 1 ? '#d92d20' : real / ppto >= 0.85 ? '#f79009' : '#12b76a') : (real > 0 ? '#d92d20' : '#98a2b3')
 function Barra({ real, ppto }: { real: number, ppto: number }) {
   const pct = ppto > 0 ? real / ppto * 100 : 0; const c = colorAvance(real, ppto)

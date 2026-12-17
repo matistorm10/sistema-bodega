@@ -1308,11 +1308,13 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
   }, [costosK, asig])
   const calidad = useMemo(() => {
     const sinProv = costosK.filter(a => !a.doc_rut && a.doc_tipo)   // con documento pero sin RUT (los asientos manuales se cuentan aparte, una sola vez)
-    const manuales = costosK.filter(a => !a.doc_tipo)
+    // Un asiento manual ya asignado por completo a subpartidas se da por revisado y sale de la lista
+    const asignado = new Map<number, number>(); asig.forEach(x => asignado.set(Number(x.kame_id), (asignado.get(Number(x.kame_id)) || 0) + Number(x.monto)))
+    const manuales = costosK.filter(a => !a.doc_tipo && Math.abs(Number(a.debe) - Number(a.haber)) - Math.abs(asignado.get(Number(a.kame_id)) || 0) >= 1)
     const g = new Map<string, any[]>(); costosK.filter(a => a.doc_tipo && a.doc_folio).forEach(a => { const k = [a.doc_rut, a.doc_tipo, a.doc_folio, a.cuenta, Math.round(Number(a.debe) - Number(a.haber))].join('|'); g.set(k, [...(g.get(k) || []), a]) })
     const dup = [...g.values()].filter(x => x.length > 1)
     return { sinProv, manuales, dup }
-  }, [costosK])
+  }, [costosK, asig])
   const sum = (l: any[]) => l.reduce((t, a) => t + Number(a.debe) - Number(a.haber), 0)
   const nProb = calidad.sinProv.length + calidad.manuales.length + calidad.dup.length
   const lista = (titulo: string, l: any[], nombre: (a: any) => string) => l.length === 0 ? null : <details style={{ marginBottom: 6 }}><summary style={{ cursor: 'pointer', fontSize: 13 }}><b>{titulo}</b>: {l.length} · ${$(sum(l))}</summary>
@@ -1329,7 +1331,7 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
       {!cargando && nProb > 0 && <div style={card}>
         <h2 style={{ fontSize: 15, margin: '0 0 6px' }}>Control de calidad <span style={{ fontSize: 12, fontWeight: 400, color: '#92400e' }}>· {nProb} por revisar{uSel ? '' : ' (todos los proyectos)'}</span></h2>
         {lista('Costos sin proveedor (sin RUT)', calidad.sinProv, a => a.comentario_det || a.comentario || 'sin glosa')}
-        {lista('Asientos manuales (sin factura)', calidad.manuales, a => a.comentario_det || a.comentario || 'sin glosa')}
+        {lista('Asientos manuales (sin factura) aún sin asignar a subpartida', calidad.manuales, a => a.comentario_det || a.comentario || 'sin glosa')}
         {lista('Posibles duplicados (mismo proveedor, folio, cuenta y monto)', calidad.dup.flat(), a => `${a.doc_nombre || a.doc_rut} · ${a.doc_tipo} ${a.doc_folio}`)}
       </div>}
       {hayProyeccion && <div style={{ ...card, background: '#fff7ed' }}><p style={{ fontSize: 13, margin: 0 }}>⚠ {mes ? `Las remuneraciones de ${mes}` : `Las remuneraciones de ${[...mesesAbiertos].sort().join(', ')}`} son una <b>proyección de BUK</b>: las liquidaciones aún no están cerradas y los montos pueden cambiar hasta el cierre.</p></div>}

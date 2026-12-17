@@ -1266,6 +1266,7 @@ const COLS = 'minmax(240px,1fr) 190px 105px 105px 105px'
 function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], proyecto: string, setProyecto: (id: string) => void }) {
   const [mes, setMes] = useState('')
   const [rem, setRem] = useState<any[]>([]); const [contr, setContr] = useState<any[]>([]); const [asi, setAsi] = useState<any[]>([]); const [asig, setAsig] = useState<any[]>([])
+  const [ext, setExt] = useState<{ edps: any[], links: any[], cxc: any[], cobros: any[], partidas: any[], items: any[], interno: any[], versiones: any[] }>({ edps: [], links: [], cxc: [], cobros: [], partidas: [], items: [], interno: [], versiones: [] })
   const [cargando, setCargando] = useState(true)
   useEffect(() => {
     (async () => {
@@ -1277,6 +1278,14 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
         traerTodo('fin_asignaciones', 'id,kame_id,monto'),
       ])
       setRem(r); setContr(v); setAsi(a); setAsig(g)
+      // Para cobrado vs contrato y costos proyectados (presupuesto)
+      try {
+        const [edps, links, cxc, cobros, partidas, items, interno, versiones] = await Promise.all([
+          traerTodo('fin_edp', 'id,unidad_id,factorizado,factoring,factoring_vence'), traerTodo('fin_edp_asientos', 'kame_id,edp_id', 'kame_id'), traerTodo('fin_cxc', 'clave,rut,documento,folio,total,saldo,en_factoring', 'clave'), traerTodo('fin_factura_cobro', 'clave,vence,pagada,fecha_pago', 'clave'),
+          traerTodo('fin_partidas', 'id,unidad_id'), traerTodo('fin_version_items', 'id,version_id,partida_id,delta'), traerTodo('fin_ppto_interno', 'partida_id,monto', 'partida_id'), traerTodo('fin_versiones', 'id,unidad_id'),
+        ])
+        setExt({ edps, links, cxc, cobros, partidas, items, interno, versiones })
+      } catch { /* las barras quedan en blanco si falla */ }
       setCargando(false)
     })()
   }, [])
@@ -1295,6 +1304,26 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
     return { u, ventas, compras, sueldos, margen, pct: ventas ? (margen / ventas) * 100 : null, contrato }
   }).filter(f => f.ventas || f.compras || f.sueldos || f.contrato)
   const tot = filas.reduce((a, f) => ({ v: a.v + f.ventas, c: a.c + f.compras, s: a.s + f.sueldos }), { v: 0, c: 0, s: 0 })
+  // Resumen por proyecto: contrato, venta, costos reales (Kame sin remuneraciones + BUK), costos proyectados (presupuesto) y cobrado
+  const resumen = useMemo(() => {
+    const cxcMap = new Map<string, any>(ext.cxc.map((x: any) => [`${x.rut}|${x.documento}|${x.folio}`, x])); const cobMap = new Map<string, any>(ext.cobros.map((x: any) => [x.clave, x])); const edpMap = new Map<string, any>(ext.edps.map((e: any) => [e.id, e]))
+    const verU = new Map<string, string>(ext.versiones.map((v: any) => [v.id, v.unidad_id])); const partU = new Map<string, string>(ext.partidas.map((p: any) => [p.id, p.unidad_id]))
+    const cli = new Map<string, number>(); ext.items.forEach((i: any) => cli.set(i.partida_id, (cli.get(i.partida_id) || 0) + Number(i.delta)))
+    const int = new Map<string, number>(); ext.interno.forEach((i: any) => int.set(i.partida_id, (int.get(i.partida_id) || 0) + Number(i.monto)))
+    const out = new Map<string, { contrato: number, venta: number, kame: number, buk: number, real: number, realAcum: number, proy: number, cobrado: number, facturado: number }>()
+    unidades.forEach(u => {
+      const as = asi.filter(a => a.unidad_id === u.id); const enMes = (f: any) => !mes || String(f).slice(0, 7) === mes
+      const kameCosto = (l: any[]) => l.filter(a => a.cuenta.startsWith('4.') && !a.cuenta.startsWith(CUENTA_REM)).reduce((t, a) => t + Number(a.debe) - Number(a.haber), 0)
+      const kame = kameCosto(as.filter(a => enMes(a.fecha))); const kameAcum = kameCosto(as)
+      const buk = rem.filter(r => r.unidad_id === u.id && (!mes || r.periodo === mes)).reduce((t, r) => t + Number(r.costo_empresa), 0); const bukAcum = rem.filter(r => r.unidad_id === u.id).reduce((t, r) => t + Number(r.costo_empresa), 0)
+      const venta = as.filter(a => a.cuenta.startsWith('3.') && enMes(a.fecha)).reduce((t, a) => t + Number(a.haber) - Number(a.debe), 0)
+      let proy = 0; partU.forEach((uid, pid) => { if (uid !== u.id) return; const i = int.get(pid) || 0; proy += i > 0 ? i : (cli.get(pid) || 0) })
+      const docs = docsVenta(as.filter(a => a.cuenta.startsWith('3.')), ext.links).filter(x => x.folio && !/NOTA DE CREDITO/i.test(String(x.tipo || '')))
+      const cobrado = docs.filter(x => cobroVenta(x, cxcMap.get(claveCxc(x.rut, x.tipo, x.folio)) || null, cobMap.get(claveDocVenta(x)), x.edp_id ? edpMap.get(x.edp_id) : null).pagada).reduce((t, x) => t + x.monto, 0)
+      out.set(u.id, { contrato: contr.filter(v => v.unidad_id === u.id).reduce((a, v) => a + Number(v.monto), 0), venta, kame, buk, real: kame + buk, realAcum: kameAcum + bukAcum, proy, cobrado, facturado: docs.reduce((t, x) => t + x.monto, 0) })
+    })
+    return out
+  }, [unidades, asi, rem, contr, ext, mes])
   const uSel = unidades.find(u => u.id === proyecto)
 
   // Cuadre con Kame y control de calidad (sobre el proyecto elegido, o todos)
@@ -1337,10 +1366,26 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
       {hayProyeccion && <div style={{ ...card, background: '#fff7ed' }}><p style={{ fontSize: 13, margin: 0 }}>⚠ {mes ? `Las remuneraciones de ${mes}` : `Las remuneraciones de ${[...mesesAbiertos].sort().join(', ')}`} son una <b>proyección de BUK</b>: las liquidaciones aún no están cerradas y los montos pueden cambiar hasta el cierre.</p></div>}
       {!uSel && <div style={card}>
         {cargando ? <p style={{ fontSize: 13, color: '#999' }}>Cargando…</p> : filas.length === 0 ? <p style={{ fontSize: 13 }}>Aún no hay datos. Sincroniza con Kame en «Conexión Kame» y marca las unidades activas.</p> :
-          <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr><th style={th}>Proyecto</th><th style={{ ...th, textAlign: 'right' }}>Contrato</th><th style={{ ...th, textAlign: 'right' }}>Ventas</th><th style={{ ...th, textAlign: 'right' }}>Costos (contabilidad)</th><th style={{ ...th, textAlign: 'right' }}>Rem. BUK (ref.)</th><th style={{ ...th, textAlign: 'right' }}>Margen</th><th style={{ ...th, textAlign: 'right' }}>%</th></tr></thead>
-            <tbody>{filas.map(f => <tr key={f.u.id} onClick={() => setProyecto(f.u.id)} style={{ cursor: 'pointer', background: f.u.id === proyecto ? '#eef4ff' : undefined }}><td style={td}>{f.u.nombre}</td><td style={der}>{f.contrato ? $(f.contrato) : '—'}</td><td style={der}>{$(f.ventas)}</td><td style={der}>{$(f.compras)}</td><td style={der}>{$(f.sueldos)}</td>
-              <td style={{ ...der, color: f.margen < 0 ? '#b42318' : '#067647', fontWeight: 600 }}>{$(f.margen)}</td><td style={der}>{f.pct == null ? '—' : f.pct.toFixed(1) + '%'}</td></tr>)}
-              <tr><td style={{ ...td, fontWeight: 600 }}>Total</td><td style={der} /><td style={{ ...der, fontWeight: 600 }}>{$(tot.v)}</td><td style={{ ...der, fontWeight: 600 }}>{$(tot.c)}</td><td style={{ ...der, fontWeight: 600 }}>{$(tot.s)}</td><td style={{ ...der, fontWeight: 600 }}>{$(tot.v - tot.c)}</td><td style={der} /></tr></tbody></table></div>}
+          <div style={{ overflowX: 'auto' }}>
+            {(() => {
+              const R = filas.map(f => ({ f, r: resumen.get(f.u.id)! })).filter(x => x.r)
+              const T = R.reduce((a, { r }) => ({ contrato: a.contrato + r.contrato, venta: a.venta + r.venta, real: a.real + r.real, realAcum: a.realAcum + r.realAcum, proy: a.proy + r.proy, cobrado: a.cobrado + r.cobrado }), { contrato: 0, venta: 0, real: 0, realAcum: 0, proy: 0, cobrado: 0 })
+              const BarraPct = ({ pct, color, vacio }: { pct: number, color: string, vacio?: string }) => <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 150 }}><div style={{ flex: 1, height: 10, background: '#eaecf0', borderRadius: 99, overflow: 'hidden' }}><div style={{ width: Math.min(100, Math.max(0, pct)) + '%', height: '100%', background: color }} /></div><span style={{ fontSize: 12, width: 52, textAlign: 'right', color, fontVariantNumeric: 'tabular-nums' }}>{vacio || Math.round(pct) + '%'}</span></div>
+              const cobBarra = (cob: number, con: number) => con > 0 ? <BarraPct pct={cob / con * 100} color="#1B4F9C" /> : <span style={{ color: '#98a2b3', fontSize: 12 }}>sin contrato</span>
+              const costoBarra = (real: number, proy: number) => proy > 0 ? <BarraPct pct={real / proy * 100} color={colorAvance(real, proy)} /> : <span style={{ color: '#98a2b3', fontSize: 12 }}>{real > 0 ? 'sin presupuesto' : '—'}</span>
+              const mg = (v: number, base: number) => <><div style={{ color: v < 0 ? '#b42318' : '#067647', fontWeight: 600 }}>{$(v)}</div><div style={{ fontSize: 11, color: '#667085' }}>{base ? (v / base * 100).toFixed(1) + '%' : '—'}</div></>
+              const cab = (t: string, der = true) => <th style={{ ...th, textAlign: der ? 'right' : 'left' }}>{t}</th>
+              return <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr>{cab('Proyecto', false)}{cab('Contrato')}{cab('Venta')}{cab('Costos reales (Kame + BUK)')}{cab('Margen real')}{cab('Costos proyectados')}{cab('Margen proyectado')}{cab('Cobrado vs contrato', false)}{cab('Costo real vs proyectado', false)}</tr></thead>
+                <tbody>{R.map(({ f, r }) => <tr key={f.u.id} onClick={() => setProyecto(f.u.id)} style={{ cursor: 'pointer', background: f.u.id === proyecto ? '#eef4ff' : undefined }}>
+                  <td style={td}>{f.u.nombre}</td><td style={der}>{r.contrato ? $(r.contrato) : '—'}</td><td style={der}>{$(r.venta)}</td>
+                  <td style={der} title={`Kame $${$(r.kame)} + BUK $${$(r.buk)}`}>{$(r.real)}<div style={{ fontSize: 11, color: '#667085' }}>Kame {$(r.kame)} · BUK {$(r.buk)}</div></td>
+                  <td style={der}>{mg(r.venta - r.real, r.venta)}</td><td style={der}>{r.proy ? $(r.proy) : '—'}</td><td style={der}>{r.contrato && r.proy ? mg(r.contrato - r.proy, r.contrato) : '—'}</td>
+                  <td style={td}>{cobBarra(r.cobrado, r.contrato)}</td><td style={td}>{costoBarra(r.realAcum, r.proy)}</td></tr>)}
+                  <tr><td style={{ ...td, fontWeight: 600 }}>Total</td><td style={{ ...der, fontWeight: 600 }}>{$(T.contrato)}</td><td style={{ ...der, fontWeight: 600 }}>{$(T.venta)}</td><td style={{ ...der, fontWeight: 600 }}>{$(T.real)}</td><td style={{ ...der, fontWeight: 600 }}>{mg(T.venta - T.real, T.venta)}</td><td style={{ ...der, fontWeight: 600 }}>{$(T.proy)}</td><td style={{ ...der, fontWeight: 600 }}>{T.contrato && T.proy ? mg(T.contrato - T.proy, T.contrato) : '—'}</td><td style={td}>{cobBarra(T.cobrado, T.contrato)}</td><td style={td}>{costoBarra(T.realAcum, T.proy)}</td></tr></tbody></table>
+            })()}
+            <p style={{ fontSize: 11, color: '#667085', margin: '8px 0 0', lineHeight: 1.5 }}><b>Costos reales</b> = costos de Kame (sin la cuenta de remuneraciones) + costo empresa de BUK. <b>Margen real</b> = venta − costos reales. <b>Costos proyectados</b> = presupuesto del proyecto (interno si existe, si no el del cliente). <b>Margen proyectado</b> = contrato − costos proyectados. <b>Cobrado</b> = facturas netas que el cliente ya pagó (las de EDP factorizados cuentan cuando marcas que el cliente pagó). Las barras son acumuladas al día; Venta, Costos y Margen real siguen el período elegido.</p>
+          </div>}
       </div>}
       {uSel && <DetalleProyecto key={uSel.id} unidad={uSel} mes={mes} asiU={asi.filter(a => a.unidad_id === uSel.id)} remU={rem.filter(r => r.unidad_id === uSel.id)} />}
     </>

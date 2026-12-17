@@ -5,6 +5,8 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin'
 // Las credenciales viven únicamente en variables de entorno del servidor: KAME_CLIENT_ID y KAME_CLIENT_SECRET.
 import { claveCron } from '@/lib/claveCron'
 export const maxDuration = 60
+// Ninguna llamada a Kame/BUK puede quedarse colgada: pasados 45 s se corta y cuenta como error (así se reintenta y queda anotado).
+const fetch = (url: string, init: RequestInit = {}) => globalThis.fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(45_000) })
 const BASE = 'https://api.kameone.cl'
 let cache: { token: string, vence: number } | null = null
 

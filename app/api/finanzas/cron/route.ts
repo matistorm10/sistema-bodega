@@ -50,16 +50,19 @@ export async function GET(req: NextRequest) {
   let res: any[] = []
   if (reintento) {
     const { data: previo } = await supabaseAdmin.from('fin_sync_log').select('detalle').neq('id', fila?.id ?? -1).order('id', { ascending: false }).limit(1).maybeSingle()
-    const fallaron = new Set<string>(((previo?.detalle as any)?.resultados || []).filter((r: any) => !r.ok && (r.trabajo === 'por cobrar' || r.trabajo === 'por pagar')).map((r: any) => r.trabajo))
+    const hechos = new Set<string>(((previo?.detalle as any)?.resultados || []).filter((r: any) => r.ok).map((r: any) => r.trabajo))
+    const fallaron = new Set<string>(pesados.map(([n]) => n).filter(n => !hechos.has(n)))   // los que fallaron o ni alcanzaron a correr
     if (!fallaron.size) { if (fila) await supabaseAdmin.from('fin_sync_log').delete().eq('id', fila.id); return NextResponse.json({ ok: true, nota: 'Nada que reintentar' }) }
     for (const t of pesados.filter(([n]) => fallaron.has(n))) res.push(await correr(t))
   } else {
-    res = await Promise.all(trabajos.map(correr))
+    const inicio = Date.now()
+    const guardarAvance = async () => { if (fila) await supabaseAdmin.from('fin_sync_log').update({ detalle: { estado: 'en curso', resultados: res } }).eq('id', fila.id) }
+    res = await Promise.all(trabajos.map(correr)); await guardarAvance()
     for (const t of pesados) {
       let r = await correr(t)
-      // Kame a veces responde con timeout o error interno de forma pasajera: un segundo intento tras una pausa.
-      if (!r.ok) { await new Promise(x => setTimeout(x, 20_000)); const r2 = await correr(t); if (r2.ok) r = r2 }
-      res.push(r)
+      // Kame a veces responde con timeout o error interno de forma pasajera: un segundo intento tras una pausa (solo si queda tiempo antes del límite de la función).
+      if (!r.ok && Date.now() - inicio < 150_000) { await new Promise(x => setTimeout(x, 20_000)); const r2 = await correr(t); if (r2.ok) r = r2 }
+      res.push(r); await guardarAvance()
     }
   }
   const ok = res.every(r => r.ok)

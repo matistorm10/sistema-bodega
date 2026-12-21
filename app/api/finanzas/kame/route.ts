@@ -179,6 +179,9 @@ export async function POST(req: NextRequest) {
         await supabaseAdmin.from('fin_diag').insert({ tipo: 'buk_fichas', detalle: { mes, asignadasPor: cuenta, liquidaciones: lq.map(claves), empleadoClaves: Object.keys(e || {}), jobs: (e?.jobs || []).map((j: any) => claves(j)), current_job: claves(e?.current_job) } })
       } catch {}
       const omitidas = filas.filter(f => !f.unidad_id).length
+      // Por cada centro de BUK sin unidad: cuántas personas y cuánto costo empresa se están dejando fuera
+      const detalleSinUnidad: Record<string, { personas: number, costo_empresa: number }> = {}
+      filas.filter(f => !f.unidad_id).forEach(f => { const k = f.centro_texto || '(sin centro)'; const o = detalleSinUnidad[k] || (detalleSinUnidad[k] = { personas: 0, costo_empresa: 0 }); o.personas++; o.costo_empresa += Math.round(f.costo_empresa) })
       const filasOk = filas.filter(f => f.unidad_id)
       const { error: eDel } = await supabaseAdmin.from('fin_remuneraciones').delete().eq('periodo', mes)
       if (eDel) return NextResponse.json({ error: 'No se pudo limpiar el período: ' + eDel.message }, { status: 500 })
@@ -187,7 +190,7 @@ export async function POST(req: NextRequest) {
         if (error) return NextResponse.json({ error: 'No se pudo guardar: ' + error.message }, { status: 500 })
       }
       const tot = filasOk.reduce((a, f) => ({ h: a.h + f.haberes, ap: a.ap + f.aporte_patronal, c: a.c + f.costo_empresa }), { h: 0, ap: 0, c: 0 })
-      return NextResponse.json({ ok: true, mes, personas: filasOk.length, omitidas, haberes: Math.round(tot.h), aporte_patronal: Math.round(tot.ap), costo_empresa: Math.round(tot.c), abiertas: liqs.filter(x => x.closed === false).length, centrosSinUnidad: [...sinMapa], asignadasPor: cuenta, camposLiquidacion: Object.keys(liqs[0] || {}) })
+      return NextResponse.json({ ok: true, mes, personas: filasOk.length, omitidas, haberes: Math.round(tot.h), aporte_patronal: Math.round(tot.ap), costo_empresa: Math.round(tot.c), abiertas: liqs.filter(x => x.closed === false).length, centrosSinUnidad: [...sinMapa], detalleSinUnidad, asignadasPor: cuenta, camposLiquidacion: Object.keys(liqs[0] || {}) })
     }
     if (b.accion === 'buk_conciliar') {
       // Trae TODAS las páginas de un mes de BUK y lo compara con la planilla guardada. Solo devuelve totales (sin datos personales).

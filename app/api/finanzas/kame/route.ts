@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       const { data: { user }, error: eAuth } = await supabaseAdmin.auth.getUser(jwt)
       if (eAuth || !user) return NextResponse.json({ error: 'Sesión inválida.' }, { status: 401 })
       const { data: perfil } = await supabaseAdmin.from('usuarios').select('rol').eq('auth_id', user.id).single()
-      if (perfil?.rol !== 'admin') return NextResponse.json({ error: 'Solo administradores.' }, { status: 403 })
+      if (perfil?.rol !== 'admin' && perfil?.rol !== 'gerente_general') return NextResponse.json({ error: 'Solo administradores y gerencia general.' }, { status: 403 })
     }
     if (b.accion === 'token') {
       const t = await obtenerToken()

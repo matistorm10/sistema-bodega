@@ -726,6 +726,22 @@ async function cargarCuentas() {
   const mapa: Record<string, string> = Object.fromEntries((m.data || []).map((x: any) => [x.cuenta_kame, x.grupo]))
   return { nombres, mapa, grupos }
 }
+// Presupuesto interno efectivo por subpartida y mes. Cada versión del presupuesto puede tener su interno:
+// donde una versión no tiene interno para la subpartida se usa el monto del cliente de esa versión.
+// Filas sin versión (históricas) = interno global de la subpartida, como antes.
+const internoEfectivo = (internos: any[], items: any[]) => {
+  const out: { partida_id: string, mes: string, monto: number }[] = []
+  const porP = new Map<string, any[]>(); internos.forEach(i => { const l = porP.get(i.partida_id); if (l) l.push(i); else porP.set(i.partida_id, [i]) })
+  const itemsP = new Map<string, any[]>(); if (porP.size) items.forEach(i => { if (porP.has(i.partida_id)) { const l = itemsP.get(i.partida_id); if (l) l.push(i); else itemsP.set(i.partida_id, [i]) } })
+  porP.forEach((rows, pid) => {
+    const global = rows.filter(r => !r.version_id)
+    if (global.length) { global.forEach(r => out.push({ partida_id: pid, mes: r.mes, monto: Number(r.monto) })); return }
+    const vers = new Set(rows.map(r => r.version_id))
+    rows.forEach(r => out.push({ partida_id: pid, mes: r.mes, monto: Number(r.monto) }))
+    ;(itemsP.get(pid) || []).filter(i => !vers.has(i.version_id)).forEach(i => out.push({ partida_id: pid, mes: i.mes, monto: Number(i.delta) }))
+  })
+  return out
+}
 const agruparPorCuenta = (partidas: any[]) => { const g: Record<string, any[]> = {}; partidas.forEach(p => { const c = p.catalogo?.cuenta || '(sin cuenta)'; (g[c] = g[c] || []).push(p) }); return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])) }
 
 function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: string, recargar: () => void }) {
@@ -739,6 +755,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   const [contratos, setContratos] = useState<any[]>([]); const [editId, setEditId] = useState<string | null>(null); const [abSub, setAbSub] = useState(false); const [abPer, setAbPer] = useState(false)
   const [msg, setMsg] = useState(''); const [guardando, setGuardando] = useState(false)
   const [abInt, setAbInt] = useState<Record<string, boolean>>({}); const [intDraft, setIntDraft] = useState<Record<string, string>>({}); const [intItems, setIntItems] = useState<any[]>([])
+  const [intVerId, setIntVerId] = useState<string | null>(null); const [intVerDraft, setIntVerDraft] = useState<Record<string, string>>({})
   const unidad = unidades.find(u => u.id === uid)
   useEffect(() => { setDraft({}); setMsg(''); setEditId(null); setVDesc(''); setVContratoId('') }, [uid])
   const meses = useMemo(() => rangoMeses(unidad?.presupuesto_desde, unidad?.presupuesto_hasta), [unidad])
@@ -760,8 +777,8 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
     const ids = (v.data || []).map(x => x.id)
     if (ids.length) { const { data } = await supabase.from('fin_version_items').select('*').in('version_id', ids).limit(20000); setItems(data || []) } else setItems([])
     const pids = (p.data || []).map((x: any) => x.id)
-    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
-    setIntDraft({})
+    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto,version_id').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
+    setIntDraft({}); setIntVerId(null); setIntVerDraft({})
   }, [uid])
   useEffect(() => { cargar() }, [cargar])
 
@@ -770,7 +787,8 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   const contrato = contratos.reduce((a, c) => a + Number(c.monto), 0)
   const totPres = items.reduce((a, i) => a + Number(i.delta), 0)
   const sinMes = items.filter(i => !meses.includes(i.mes)).reduce((a, i) => a + Number(i.delta), 0)
-  const totInterno = partidas.reduce((a, p) => a + (intItems.some(i => i.partida_id === p.id) ? intItems.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.monto), 0) : items.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.delta), 0)), 0)
+  const intEf = useMemo(() => internoEfectivo(intItems, items), [intItems, items])
+  const totInterno = partidas.reduce((a, p) => a + (intEf.some(i => i.partida_id === p.id) ? intEf.filter(i => i.partida_id === p.id).reduce((t, i) => t + i.monto, 0) : items.filter(i => i.partida_id === p.id).reduce((t, i) => t + Number(i.delta), 0)), 0)
 
   const guardarPeriodo = async (campo: 'presupuesto_desde' | 'presupuesto_hasta', valor: string) => { await supabase.from('fin_unidades').update({ [campo]: valor || null }).eq('id', uid); recargar() }
   const agregarPartidas = async () => {
@@ -818,15 +836,41 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
   }
   const borrarVersion = async (v: any) => { if (!confirm(`¿Borrar la versión #${v.numero} («${v.descripcion}»)? Se quitan sus montos del presupuesto.`)) return; await supabase.from('fin_versiones').delete().eq('id', v.id); cargar(); recargar() }
 
-  const intMap = useMemo(() => { const m: Record<string, number> = {}; intItems.forEach(i => { m[i.partida_id + '|' + i.mes] = (m[i.partida_id + '|' + i.mes] || 0) + Number(i.monto) }); return m }, [intItems])
-  const tieneInt = (p: any) => intItems.some(i => i.partida_id === p.id)
+  const intMap = useMemo(() => { const m: Record<string, number> = {}; intItems.filter(i => !i.version_id).forEach(i => { m[i.partida_id + '|' + i.mes] = (m[i.partida_id + '|' + i.mes] || 0) + Number(i.monto) }); return m }, [intItems])
+  const tieneInt = (p: any) => intItems.some(i => i.partida_id === p.id && !i.version_id)   // interno global (histórico) editable en línea
+  const tieneIntVer = (p: any) => intItems.some(i => i.partida_id === p.id && !!i.version_id)
   const intVal = (p: any, m: string) => intDraft[p.id + '|' + m] ?? (intMap[p.id + '|' + m] ? String(Math.round(intMap[p.id + '|' + m])) : '')
   const guardarInterno = async (p: any) => {
-    const filas = meses.map(m => ({ partida_id: p.id, mes: m, monto: Number(intVal(p, m)) || 0 })).filter(f => f.monto !== 0)
-    const { error: e1 } = await supabase.from('fin_ppto_interno').delete().eq('partida_id', p.id)
+    const filas = meses.map(m => ({ partida_id: p.id, mes: m, monto: Number(intVal(p, m)) || 0, version_id: null })).filter(f => f.monto !== 0)
+    const { error: e1 } = await supabase.from('fin_ppto_interno').delete().eq('partida_id', p.id).is('version_id', null)
     if (e1) { setMsg('No se pudo guardar el presupuesto interno: ' + e1.message); return }
     if (filas.length) { const { error } = await supabase.from('fin_ppto_interno').insert(filas); if (error) { setMsg('No se pudo guardar el presupuesto interno: ' + error.message); return } }
     setMsg(filas.length ? `Presupuesto interno de «${p.nombre}» guardado.` : `Presupuesto interno de «${p.nombre}» quitado (vuelve a usarse el del cliente).`); cargar(); recargar()
+  }
+  const abrirInternoVersion = (v: any) => {
+    const d: Record<string, string> = {}
+    intItems.filter(i => i.version_id === v.id).forEach(i => { d[i.partida_id + '|' + i.mes] = String(Math.round(Number(i.monto))) })
+    setIntVerId(v.id); setIntVerDraft(d); setEditId(null); setMsg('')
+    setTimeout(() => document.getElementById('grilla-interno-version')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
+  const copiarClienteVersion = (vid: string) => { const d: Record<string, string> = {}; items.filter(i => i.version_id === vid && Number(i.delta) !== 0).forEach(i => { d[i.partida_id + '|' + i.mes] = String(Math.round(Number(i.delta))) }); setIntVerDraft(d) }
+  const guardarInternoVersion = async () => {
+    if (!intVerId) return
+    const celdas = Object.entries(intVerDraft).filter(([, v]) => v !== '' && !isNaN(Number(v)) && Number(v) !== 0)
+    const pids = new Set(celdas.map(([k]) => k.split('|')[0]))
+    const conGlobal = partidas.filter(p => pids.has(p.id) && tieneInt(p))
+    if (conGlobal.length && !confirm(`${conGlobal.length} subpartida(s) tienen un presupuesto interno anterior, válido para todo el proyecto (${conGlobal.slice(0, 3).map(p => p.nombre).join(', ')}${conGlobal.length > 3 ? '…' : ''}). Al guardar uno por versión, ese interno anterior se reemplaza. ¿Continuar?`)) return
+    setGuardando(true)
+    const { error: eD } = await supabase.from('fin_ppto_interno').delete().eq('version_id', intVerId)
+    if (eD) { setMsg('No se pudo guardar el presupuesto interno: ' + eD.message); setGuardando(false); return }
+    if (conGlobal.length) { const { error } = await supabase.from('fin_ppto_interno').delete().in('partida_id', conGlobal.map(p => p.id)).is('version_id', null); if (error) { setMsg('No se pudo reemplazar el interno anterior: ' + error.message); setGuardando(false); return } }
+    if (celdas.length) {
+      const { error } = await supabase.from('fin_ppto_interno').insert(celdas.map(([k, x]) => { const [partida_id, mes] = k.split('|'); return { partida_id, mes, monto: Number(x), version_id: intVerId } }))
+      if (error) { setMsg('No se pudo guardar el presupuesto interno: ' + error.message); setGuardando(false); return }
+    }
+    const v = versiones.find(x => x.id === intVerId)
+    setMsg(celdas.length ? `Presupuesto interno de la versión #${v?.numero ?? ''} guardado.` : `Presupuesto interno de la versión #${v?.numero ?? ''} quitado (en esa versión se usa el del cliente).`)
+    setGuardando(false); cargar(); recargar()
   }
   const copiarClienteAInterno = (p: any) => setIntDraft(d => ({ ...d, ...Object.fromEntries(meses.map(m => [p.id + '|' + m, pres[p.id + '|' + m] ? String(Math.round(pres[p.id + '|' + m])) : ''])) }))
   const dispo = catalogo.filter(c => !partidas.some(p => p.catalogo_id === c.id))
@@ -873,6 +917,29 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
             </div>
           </div>
 
+          {intVerId && (() => {
+            const v = versiones.find(x => x.id === intVerId)
+            const totV = Object.values(intVerDraft).reduce((a, x) => a + (Number(x) || 0), 0)
+            const cliV = items.filter(i => i.version_id === intVerId).reduce((a, i) => a + Number(i.delta), 0)
+            return <div style={{ ...card, border: '2px solid #0284c7' }} id="grilla-interno-version">
+              <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Presupuesto interno · versión #{v?.numero} · {v?.descripcion}</h2>
+              <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Anota lo que calculas gastar en <b>esta versión</b> (neto, por subpartida y mes). Una subpartida que dejes vacía usa, en esta versión, el monto del cliente. Cliente de esta versión: <b>${$(cliV)}</b> · Interno anotado: <b>${$(totV)}</b>{cliV > 0 && totV > 0 && <> · Holgura: <b style={{ color: cliV - totV < 0 ? '#b42318' : '#067647' }}>${$(cliV - totV)}</b></>}</p>
+              <div style={{ overflowX: 'auto' }}><table style={{ borderCollapse: 'collapse' }}><thead><tr><th style={th}>Cuenta / subpartida</th>{meses.map(m => <th key={m} style={{ ...th, textAlign: 'right' }}>{nombreMes(m)}</th>)}<th style={{ ...th, textAlign: 'right' }}>Total</th></tr></thead>
+                <tbody>{grupos.flatMap(([c, ps]) => [
+                  <tr key={c}><td style={cabCuenta}>{c} · {nomCuenta(cuentas, c)}</td>{meses.map(m => <td key={m} style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{(() => { const x = ps.reduce((a, p) => a + (Number(intVerDraft[p.id + '|' + m]) || 0), 0); return x ? $(x) : '' })()}</td>)}<td style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{$(ps.reduce((a, p) => a + meses.reduce((b, m) => b + (Number(intVerDraft[p.id + '|' + m]) || 0), 0), 0))}</td></tr>,
+                  ...ps.map(p => <tr key={p.id}><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}>{p.nombre}</td>{meses.map(m => <td key={m} style={{ ...td, padding: 3 }}>
+                    <MontoInput value={intVerDraft[p.id + '|' + m] ?? ''} onChange={x => setIntVerDraft(d => ({ ...d, [p.id + '|' + m]: x }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
+                    <td style={celda}>{$(meses.reduce((b, m) => b + (Number(intVerDraft[p.id + '|' + m]) || 0), 0))}</td></tr>),
+                ])}</tbody></table></div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                <button onClick={guardarInternoVersion} disabled={guardando} style={btn(true, guardando)}>{guardando ? 'Guardando…' : 'Guardar presupuesto interno'}</button>
+                <button onClick={() => copiarClienteVersion(intVerId)} style={btn(false)} title="Rellena la grilla con los montos del cliente de esta versión para corregir desde ahí">Copiar montos del cliente</button>
+                <button onClick={() => setIntVerDraft({})} style={btn(false)}>Vaciar grilla</button>
+                <button onClick={() => { setIntVerId(null); setIntVerDraft({}) }} style={btn(false)}>Cancelar</button>
+              </div>
+            </div>
+          })()}
+
           <div style={card}>
             <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Presupuesto cliente vigente (base + adicionales)</h2>
             <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Lo informado al cliente. <b>Pincha una subpartida</b> para anotar su <b>presupuesto interno</b> mes a mes (lo que calculas gastar). El avance contra el costo real está en <b>Resultado por proyecto</b>, medido contra el interno.</p>
@@ -883,11 +950,12 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
                 return [
                   <tr key={c}><td style={cabCuenta}>{c} · {nomCuenta(cuentas, c)}</td>{meses.map(m => <td key={m} style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{(() => { const v = ps.reduce((a, p) => a + (pres[p.id + '|' + m] || 0), 0); return v ? $(v) : '·' })()}</td>)}<td style={{ ...celda, background: '#f2f4f7', fontWeight: 600 }}>{$(ps.reduce((a, p) => a + tp(p), 0))}</td></tr>,
                   ...ps.flatMap(p => {
-                    const abierto = !!abInt[p.id]; const cli = tp(p); const interno = tieneInt(p) ? meses.reduce((a, m) => a + (intMap[p.id + '|' + m] || 0), 0) : null
+                    const abierto = !!abInt[p.id]; const cli = tp(p); const interno = intEf.some(i => i.partida_id === p.id) ? intEf.filter(i => i.partida_id === p.id && meses.includes(i.mes)).reduce((a, i) => a + i.monto, 0) : null
                     const totDraft = meses.reduce((a, m) => a + (Number(intVal(p, m)) || 0), 0)
                     return [
                       <tr key={p.id} onClick={() => setAbInt(a => ({ ...a, [p.id]: !a[p.id] }))} style={{ cursor: 'pointer' }} title="Pincha para ver / anotar el presupuesto interno"><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}><span style={{ color: '#98a2b3' }}>{abierto ? '▾' : '▸'} </span>{p.nombre}{interno != null && <span style={{ fontSize: 11, background: '#e0f2fe', color: '#075985', borderRadius: 99, padding: '1px 7px', marginLeft: 6 }}>interno ${$(interno)}</span>}</td>{meses.map(m => <td key={m} style={celda}>{pres[p.id + '|' + m] ? $(pres[p.id + '|' + m]) : '·'}</td>)}<td style={celda}>{$(cli)}</td></tr>,
-                      ...(abierto ? [<tr key={p.id + ':int'} style={{ background: '#f0f9ff' }}>
+                      ...(abierto && !tieneInt(p) ? [<tr key={p.id + ':nota'} style={{ background: '#f0f9ff' }}><td colSpan={meses.length + 2} style={{ ...td, paddingLeft: 40, fontSize: 12, color: '#475467' }} onClick={e => e.stopPropagation()}>{tieneIntVer(p) ? 'El presupuesto interno de esta subpartida se maneja por versión: ' : 'Para anotar el presupuesto interno usa '}<b>«{tieneIntVer(p) ? 'Editar' : 'Agregar'} Ppto Interno»</b> en el historial de versiones (más abajo), en la versión que corresponda.</td></tr>] : []),
+                      ...(abierto && tieneInt(p) ? [<tr key={p.id + ':int'} style={{ background: '#f0f9ff' }}>
                         <td style={{ ...td, paddingLeft: 40, whiteSpace: 'nowrap', fontWeight: 600 }} onClick={e => e.stopPropagation()}>Presupuesto interno<div style={{ fontWeight: 400, fontSize: 11, color: '#475467' }}>{totDraft > 0 && cli > 0 ? <>Holgura vs cliente: <b style={{ color: cli - totDraft < 0 ? '#b42318' : '#067647' }}>${$(cli - totDraft)}</b> ({((cli - totDraft) / cli * 100).toFixed(1)}%)</> : 'Vacío = se usa el del cliente'}</div></td>
                         {meses.map(m => <td key={m} style={{ ...td, padding: 3 }}><MontoInput value={intVal(p, m)} onChange={v => setIntDraft(d => ({ ...d, [p.id + '|' + m]: v }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
                         <td style={{ ...celda, whiteSpace: 'nowrap' }}>{$(totDraft)}<div><button onClick={() => guardarInterno(p)} style={{ ...btn(true), padding: '3px 10px', fontSize: 12, marginTop: 4 }}>Guardar</button> <button onClick={() => copiarClienteAInterno(p)} style={{ ...btn(false), padding: '3px 8px', fontSize: 12, marginTop: 4 }} title="Rellena los meses con lo del cliente para corregir desde ahí">Copiar cliente</button></div></td></tr>] : []),
@@ -904,10 +972,11 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
 
         {versiones.length > 0 && <div style={card}>
           <h2 style={{ fontSize: 15, margin: '0 0 4px' }}>Historial de versiones</h2>
-          <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Pincha una versión para cargarla en la grilla y corregirla.</p>
+          <p style={{ fontSize: 12, color: '#667085', margin: '0 0 8px' }}>Pincha una versión para cargarla en la grilla y corregirla. Con «Agregar Ppto Interno» anotas el presupuesto interno de esa versión por separado.</p>
           {versiones.map(v => <div key={v.id} onClick={() => editarVersion(v)} title="Pincha para editar" style={{ fontSize: 13, padding: '6px 8px', borderBottom: '1px solid #f2f4f7', display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', background: v.id === editId ? '#fff7ed' : undefined }}>
-            <span style={{ flex: 1 }}>#{v.numero} · {v.tipo === 'base' ? 'Base' : 'Adicional'} · {v.descripcion} · {new Date(v.fecha + 'T12:00').toLocaleDateString('es-CL')} · montos ${$(items.filter(i => i.version_id === v.id).reduce((a, i) => a + Number(i.delta), 0))}{v.id === editId ? ' · (editando)' : ''}</span>
+            <span style={{ flex: 1 }}>#{v.numero} · {v.tipo === 'base' ? 'Base' : 'Adicional'} · {v.descripcion} · {new Date(v.fecha + 'T12:00').toLocaleDateString('es-CL')} · montos ${$(items.filter(i => i.version_id === v.id).reduce((a, i) => a + Number(i.delta), 0))}{intItems.some(i => i.version_id === v.id) && <span style={{ fontSize: 11, background: '#e0f2fe', color: '#075985', borderRadius: 99, padding: '1px 7px', marginLeft: 6 }}>interno ${$(intItems.filter(i => i.version_id === v.id).reduce((a, i) => a + Number(i.monto), 0))}</span>}{v.id === editId ? ' · (editando)' : ''}{v.id === intVerId ? ' · (editando interno)' : ''}</span>
             <button onClick={e => { e.stopPropagation(); editarVersion(v) }} style={btn(false)}>Editar</button>
+            <button onClick={e => { e.stopPropagation(); abrirInternoVersion(v) }} style={{ ...btn(false), borderColor: '#7cd4fd', color: '#075985' }} title="Anota el presupuesto interno (lo que calculas gastar) de esta versión">{intItems.some(i => i.version_id === v.id) ? 'Editar Ppto Interno' : 'Agregar Ppto Interno'}</button>
             <button onClick={e => { e.stopPropagation(); if (editId === v.id) limpiarEdicion(); borrarVersion(v) }} style={btn(false)}>Borrar</button></div>)}
         </div>}
 
@@ -1349,7 +1418,7 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
       try {
         const [edps, links, cxc, cobros, partidas, items, interno, versiones] = await Promise.all([
           traerTodo('fin_edp', 'id,unidad_id,factorizado,factoring,factoring_vence'), traerTodo('fin_edp_asientos', 'kame_id,edp_id', 'kame_id'), traerTodo('fin_cxc', 'clave,rut,documento,folio,total,saldo,en_factoring', 'clave'), traerTodo('fin_factura_cobro', 'clave,vence,pagada,fecha_pago', 'clave'),
-          traerTodo('fin_partidas', 'id,unidad_id'), traerTodo('fin_version_items', 'id,version_id,partida_id,delta'), traerTodo('fin_ppto_interno', 'partida_id,monto', 'partida_id'), traerTodo('fin_versiones', 'id,unidad_id'),
+          traerTodo('fin_partidas', 'id,unidad_id'), traerTodo('fin_version_items', 'id,version_id,partida_id,mes,delta'), traerTodo('fin_ppto_interno', 'partida_id,mes,monto,version_id', 'partida_id'), traerTodo('fin_versiones', 'id,unidad_id'),
         ])
         setExt({ edps, links, cxc, cobros, partidas, items, interno, versiones })
       } catch { /* las barras quedan en blanco si falla */ }
@@ -1376,7 +1445,7 @@ function Resultado({ unidades, proyecto, setProyecto }: { unidades: Unidad[], pr
     const cxcMap = new Map<string, any>(ext.cxc.map((x: any) => [`${x.rut}|${x.documento}|${x.folio}`, x])); const cobMap = new Map<string, any>(ext.cobros.map((x: any) => [x.clave, x])); const edpMap = new Map<string, any>(ext.edps.map((e: any) => [e.id, e]))
     const verU = new Map<string, string>(ext.versiones.map((v: any) => [v.id, v.unidad_id])); const partU = new Map<string, string>(ext.partidas.map((p: any) => [p.id, p.unidad_id]))
     const cli = new Map<string, number>(); ext.items.forEach((i: any) => cli.set(i.partida_id, (cli.get(i.partida_id) || 0) + Number(i.delta)))
-    const int = new Map<string, number>(); ext.interno.forEach((i: any) => int.set(i.partida_id, (int.get(i.partida_id) || 0) + Number(i.monto)))
+    const int = new Map<string, number>(); internoEfectivo(ext.interno, ext.items).forEach(i => int.set(i.partida_id, (int.get(i.partida_id) || 0) + i.monto))
     const out = new Map<string, { contrato: number, venta: number, kame: number, buk: number, real: number, realAcum: number, proy: number, cobrado: number, facturado: number }>()
     unidades.forEach(u => {
       const as = asi.filter(a => a.unidad_id === u.id); const enMes = (f: any) => !mes || String(f).slice(0, 7) === mes
@@ -1502,9 +1571,9 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
     setReglas(Object.fromEntries((r.data || []).map((x: any) => [x.clave, x.catalogo_id])))
     const ps = p.data || []; setPartidas(ps); setCuentas(k.nombres); setMapaGrupo(k.mapa)
     const vids = (v.data || []).map(x => x.id)
-    if (vids.length) { const { data } = await supabase.from('fin_version_items').select('partida_id,mes,delta').in('version_id', vids).limit(20000); setItems(data || []) } else setItems([])
+    if (vids.length) { const { data } = await supabase.from('fin_version_items').select('version_id,partida_id,mes,delta').in('version_id', vids).limit(20000); setItems(data || []) } else setItems([])
     const pids = ps.map(x => x.id)
-    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
+    if (pids.length) { const { data } = await supabase.from('fin_ppto_interno').select('partida_id,mes,monto,version_id').in('partida_id', pids).limit(20000); setIntItems(data || []) } else setIntItems([])
     if (pids.length) { const { data } = await supabase.from('fin_asignaciones').select('*').in('partida_id', pids).limit(20000); setAsigs(data || []) } else setAsigs([])
   }, [unidad.id])
   useEffect(() => { cargar() }, [cargar])
@@ -1520,9 +1589,10 @@ function DetalleProyecto({ unidad, mes, asiU, remU }: { unidad: Unidad, mes: str
   const esClave = (p: any) => items.some(i => i.partida_id === p.id && Number(i.delta) !== 0)   // con presupuesto = se vigila; sin presupuesto = solo costo
   const pptoCliDe = (p: any) => items.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.delta), 0)
   // Presupuesto interno por subpartida y mes. Subpartida sin interno = se usa el del cliente.
-  const hayInterno = intItems.length > 0
-  const tieneInt = (p: any) => intItems.some(i => i.partida_id === p.id)
-  const pptoDe = (p: any) => tieneInt(p) ? intItems.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + Number(i.monto), 0) : pptoCliDe(p)
+  const intEf = useMemo(() => internoEfectivo(intItems, items), [intItems, items])
+  const hayInterno = intEf.length > 0
+  const tieneInt = (p: any) => intEf.some(i => i.partida_id === p.id)
+  const pptoDe = (p: any) => tieneInt(p) ? intEf.filter(i => i.partida_id === p.id && (!mes || i.mes === mes)).reduce((t, i) => t + i.monto, 0) : pptoCliDe(p)
   const asigDe = (p: any) => asigs.filter(x => x.partida_id === p.id && asiMap.has(Number(x.kame_id)) && inMes(asiMap.get(Number(x.kame_id)).fecha))
   const realDe = (p: any) => p.catalogo?.fuente === 'remuneraciones' ? remU.filter(r => !mes || r.periodo === mes).reduce((t, r) => t + Number(r.costo_empresa), 0) : asigDe(p).reduce((t, x) => t + Number(x.monto), 0)
 

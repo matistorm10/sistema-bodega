@@ -910,7 +910,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
                 ...ps.map(p => <tr key={p.id}><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}>{p.nombre}</td>{meses.map(m => <td key={m} style={{ ...td, padding: 3 }}>
                   <MontoInput value={draft[p.id + '|' + m] ?? ''} onChange={v => setDraft(d => ({ ...d, [p.id + '|' + m]: v }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
                   <td style={celda}>{$(meses.reduce((b, m) => b + (Number(draft[p.id + '|' + m]) || 0), 0))}</td></tr>),
-              ])}</tbody></table></div>
+              ]).concat([<tr key="total-general"><td style={{ ...td, fontWeight: 700, borderTop: '2px solid #344054' }}>Total proyecto</td>{meses.map(m => <td key={m} style={{ ...celda, fontWeight: 700, borderTop: '2px solid #344054' }}>{(() => { const x = partidas.reduce((t, p) => t + (Number(draft[p.id + '|' + m]) || 0), 0); return x ? $(x) : '·' })()}</td>)}<td style={{ ...celda, fontWeight: 700, borderTop: '2px solid #344054' }}>{$(partidas.reduce((t, p) => t + meses.reduce((b, m) => b + (Number(draft[p.id + '|' + m]) || 0), 0), 0))}</td></tr>])}</tbody></table></div>
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
               <button onClick={guardarVersion} disabled={guardando} style={btn(true, guardando)}>{guardando ? 'Guardando…' : editId ? 'Guardar cambios de la versión' : `Guardar ${vTipo === 'base' ? 'presupuesto base' : 'adicional'}`}</button>
               {editId && <button onClick={limpiarEdicion} style={btn(false)}>Cancelar edición</button>}
@@ -930,7 +930,7 @@ function Presupuesto({ unidades, uid, recargar }: { unidades: Unidad[], uid: str
                   ...ps.map(p => <tr key={p.id}><td style={{ ...td, whiteSpace: 'nowrap', paddingLeft: 24 }}>{p.nombre}</td>{meses.map(m => <td key={m} style={{ ...td, padding: 3 }}>
                     <MontoInput value={intVerDraft[p.id + '|' + m] ?? ''} onChange={x => setIntVerDraft(d => ({ ...d, [p.id + '|' + m]: x }))} style={{ ...inp, width: 110, padding: '5px 6px', textAlign: 'right' }} /></td>)}
                     <td style={celda}>{$(meses.reduce((b, m) => b + (Number(intVerDraft[p.id + '|' + m]) || 0), 0))}</td></tr>),
-                ])}</tbody></table></div>
+                ]).concat([<tr key="total-general"><td style={{ ...td, fontWeight: 700, borderTop: '2px solid #344054' }}>Total proyecto</td>{meses.map(m => <td key={m} style={{ ...celda, fontWeight: 700, borderTop: '2px solid #344054' }}>{(() => { const x = partidas.reduce((t, p) => t + (Number(intVerDraft[p.id + '|' + m]) || 0), 0); return x ? $(x) : '·' })()}</td>)}<td style={{ ...celda, fontWeight: 700, borderTop: '2px solid #344054' }}>{$(totV)}</td></tr>])}</tbody></table></div>
               <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
                 <button onClick={guardarInternoVersion} disabled={guardando} style={btn(true, guardando)}>{guardando ? 'Guardando…' : 'Guardar presupuesto interno'}</button>
                 <button onClick={() => copiarClienteVersion(intVerId)} style={btn(false)} title="Rellena la grilla con los montos del cliente de esta versión para corregir desde ahí">Copiar montos del cliente</button>

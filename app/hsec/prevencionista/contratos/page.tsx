@@ -22,10 +22,10 @@ export default function ContratosPrevencionista() {
   useEffect(() => {
     if (!usuario || !puede) return
     Promise.all([
-      supabase.from('pr_contratos').select('*').eq('activo', true).order('nombre'),
+      supabase.from('pr_contratos').select('*').order('nombre'),   // los terminados siguen con sus documentos
       supabase.from('pr_clientes_informe').select('id,nombre'),
       supabase.from('pr_contrato_documentos').select('*').eq('estado', 'Aprobado').order('nombre'),
-    ]).then(([c, cl, d]) => { setClientes(cl.data || []); setContratos(c.data || []); setDocs(d.data || []); setSel((c.data || [])[0]?.id || ''); setCargando(false) })
+    ]).then(([c, cl, d]) => { setClientes(cl.data || []); const cts = [...(c.data || [])].sort((a: any, b: any) => Number(b.activo !== false) - Number(a.activo !== false)); setContratos(cts); setDocs(d.data || []); setSel(cts[0]?.id || ''); setCargando(false) })
   }, [usuario, puede])
 
   const abrir = async (path: string) => {

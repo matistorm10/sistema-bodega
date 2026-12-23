@@ -127,7 +127,7 @@ export default function InformeDiario() {
       supabase.from('ubicaciones').select('id,nombre,activa').eq('tipo', 'faena').order('nombre'),
       supabase.from('pr_informes_diarios').select('*').order('fecha', { ascending: false }).limit(300),
       supabase.from('usuarios').select('id,nombre'),
-      supabase.from('pr_contratos').select('*').eq('activo', true).order('nombre'),
+      supabase.from('pr_contratos').select('*').order('nombre'),   // incluye terminados: los informes ya hechos siguen mostrando su contrato
       supabase.from('pr_faena_cliente').select('*'),
       supabase.from('pr_clientes_informe').select('id,nombre'),
       supabase.from('pr_actividad_catalogo').select('nombre').order('orden').order('nombre'),
@@ -289,7 +289,7 @@ export default function InformeDiario() {
     const etiqueta = (c: any) => etiquetaContrato(c, clientes)
     const dot = (Number(d.dotH) || 0) + (Number(d.dotM) || 0)
     const cliF = faenaCli.find(x => x.ubicacion_id === edit.ubicacion_id)?.cliente_id
-    const contratosFaena = contratos.filter(c => !cliF || !c.cliente_id || c.cliente_id === cliF)
+    const contratosFaena = contratos.filter(c => (c.activo !== false || c.id === d.contratoId) && (!cliF || !c.cliente_id || c.cliente_id === cliF))
     const setCond = (i: number, p: Record<string, string>) => set({ condiciones: d.condiciones.map((x, j) => j === i ? { ...x, ...p } : x) })
     return wrap(<>
       {reg && reg.estado === 'cerrado' && (

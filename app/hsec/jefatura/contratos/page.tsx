@@ -72,17 +72,17 @@ export default function JefaturaContratos() {
       supabase.from('op_cupos').select('id', { count: 'exact', head: true }).eq('contrato_id', c.id),
     ])
     if ((oa.count || 0) > 0 || (oc.count || 0) > 0) {
-      alert(`No se puede eliminar «${c.nombre}»: tiene ${oa.count || 0} asignación(es) de personal y ${oc.count || 0} cupo(s) en el módulo Operaciones.\n\nPara dejar de usarlo, usa «Archivar». Se conserva todo el historial y deja de aparecer como activo.`)
+      alert(`No se puede eliminar «${c.nombre}»: tiene ${oa.count || 0} asignación(es) de personal y ${oc.count || 0} cupo(s) en el módulo Operaciones.\n\nPara dejar de usarlo, usa «Dar por terminado». Se conserva todo el historial y deja de aparecer como activo.`)
       return
     }
     const n = docs.filter(d => d.contrato_id === c.id).length
     const aviso = n === 0
       ? `¿Eliminar el contrato «${c.nombre}»? No tiene documentos.`
-      : `¿Eliminar el contrato «${c.nombre}»?\n\nSe borrarán también sus ${n} documento(s), su historial y las personas asignadas. Los informes diarios ya hechos conservan el nombre del contrato. Esto no se puede deshacer.\n\nSi solo quieres dejar de usarlo, mejor usa «Archivar».`
+      : `¿Eliminar el contrato «${c.nombre}»?\n\nSe borrarán también sus ${n} documento(s), su historial y las personas asignadas. Los informes diarios ya hechos conservan el nombre del contrato. Esto no se puede deshacer.\n\nSi solo quieres dejar de usarlo, mejor usa «Dar por terminado».`
     if (!confirm(aviso)) return
     if (!err((await supabase.from('pr_contratos').delete().eq('id', c.id)).error)) { if (abierto === c.id) setAbierto(null); await cargar() }
   }
-  const archivar = async (c: any) => { if (!err((await supabase.from('pr_contratos').update({ activo: !c.activo }).eq('id', c.id)).error)) await cargar() }
+  const archivar = async (c: any) => { if (c.activo && !confirm(`¿Dar por terminado «${c.nombre}»?\n\nDeja de estar activo en Operaciones (no aparece al asignar personal, turnos ni dotación). En Prevención se conserva todo: documentos, informes, auditorías y su historial. Podrás reactivarlo cuando quieras.`)) return; if (!err((await supabase.from('pr_contratos').update({ activo: !c.activo }).eq('id', c.id)).error)) await cargar() }
 
   // Documentos
   const crearDocs = async (c: any, cat: string) => {
@@ -201,7 +201,7 @@ export default function JefaturaContratos() {
                     ) : (
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                         <div onClick={() => setAbierto(open ? null : c.id)} style={{ cursor: 'pointer', flex: '1 1 260px' }}>
-                          <p style={{ margin: '0 0 4px', fontWeight: 700, fontSize: '14.5px', color: '#16213E' }}>{c.nombre}{c.referencia ? ` – ${c.referencia}` : ''}{!c.activo && <span style={{ fontWeight: 400, fontSize: '11px', color: '#98a2b3' }}> · archivado</span>} <span style={{ fontWeight: 400, fontSize: '12px', color: '#667085' }}>· {cli || 'Sin cliente'} {open ? '▲' : '▼'}</span></p>
+                          <p style={{ margin: '0 0 4px', fontWeight: 700, fontSize: '14.5px', color: '#16213E' }}>{c.nombre}{c.referencia ? ` – ${c.referencia}` : ''}{!c.activo && <span style={{ fontWeight: 400, fontSize: '11px', color: '#98a2b3' }}> · terminado (fuera de Operaciones)</span>} <span style={{ fontWeight: 400, fontSize: '12px', color: '#667085' }}>· {cli || 'Sin cliente'} {open ? '▲' : '▼'}</span></p>
                           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                             {mios.length === 0 ? <span style={{ fontSize: '11.5px', color: '#98a2b3' }}>Sin documentos</span> : ESTADOS_DOC.map(e => { const n = mios.filter(d => d.estado === e).length; return n > 0 ? <Chip key={e} e={e} n={n} /> : null })}
                           </div>
@@ -209,7 +209,7 @@ export default function JefaturaContratos() {
                         <div style={{ display: 'flex', gap: '6px' }}>
                           <button onClick={() => setQr(c)} title="QR para que cualquier trabajador vea la MIPER desde su celular" style={{ ...btn(false), padding: '5px 10px', fontSize: '12px' }}>📱 QR MIPER</button>
                           <button onClick={() => setEdit({ id: c.id, nombre: c.nombre, referencia: c.referencia || '', cliente_id: c.cliente_id || '' })} style={{ ...btn(false), padding: '5px 10px', fontSize: '12px' }}>✏️ Editar</button>
-                          <button onClick={() => archivar(c)} style={{ ...btn(false), padding: '5px 10px', fontSize: '12px' }}>{c.activo ? 'Archivar' : 'Reactivar'}</button>
+                          <button onClick={() => archivar(c)} style={{ ...btn(false), padding: '5px 10px', fontSize: '12px' }}>{c.activo ? 'Dar por terminado' : 'Reactivar'}</button>
                           <button onClick={() => eliminarContrato(c)} style={{ ...btn(false, true), padding: '5px 10px', fontSize: '12px' }}>Eliminar</button>
                         </div>
                       </div>

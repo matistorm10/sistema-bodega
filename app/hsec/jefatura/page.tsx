@@ -72,7 +72,7 @@ export default function Jefatura() {
         supabase.from('pr_clientes_informe').select('*').eq('activo', true),
         supabase.from('pr_semanal_asignaciones').select('*'),
         supabase.from('pr_informes_semanales').select('cliente_id,usuario_id,periodo_fin,revision'),
-        supabase.from('pr_contratos').select('id,nombre,referencia,cliente_id,activo').eq('activo', true).order('nombre'),
+        supabase.from('pr_contratos').select('id,nombre,referencia,cliente_id,activo').order('nombre'),
       ])
       setContratos(ct.data || [])
       setInformes(inf.data || []); setClientes(cl.data || []); setAsigs(asg.data || []); setSemanales(sem.data || [])

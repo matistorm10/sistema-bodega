@@ -46,7 +46,7 @@ export default function AuditoriaMandante() {
       supabase.from('aud_levantamientos').select('*').order('created_at'),
       supabase.from('aud_respuestas').select('*'),
       supabase.from('aud_documentos').select('*').order('subido_at'),
-      supabase.from('pr_contratos').select('*').eq('activo', true).order('nombre'),
+      supabase.from('pr_contratos').select('*').order('nombre'),   // incluye terminados: sus levantamientos se conservan
       supabase.from('pr_clientes_informe').select('id,nombre'),
       supabase.from('usuarios').select('id,nombre'),
       supabase.from('aud_trabajadores').select('*').order('nombre'),
@@ -153,7 +153,7 @@ function NuevoLev({ formatos, contratos, levs, clientes, usuarioId, onCreado }: 
   const [abierto, setAbierto] = useState(false)
   const [f, setF] = useState(''); const [c, setC] = useState(''); const [err, setErr] = useState('')
   if (!abierto) return <button onClick={() => setAbierto(true)} style={btn()}>+ Nuevo levantamiento</button>
-  const libres = contratos.filter(x => !levs.some(l => l.formato_id === f && l.contrato_id === x.id))
+  const libres = contratos.filter(x => x.activo !== false && !levs.some(l => l.formato_id === f && l.contrato_id === x.id))
   return (
     <div style={{ flex: '1 1 100%', border: '1px solid #cfe0f5', background: '#f4f8fd', borderRadius: '10px', padding: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
       <div style={{ flex: '1 1 200px' }}><label style={label}>Formato del cliente</label><select value={f} onChange={e => { setF(e.target.value); setC('') }} style={input}><option value="">— elegir —</option>{formatos.map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select></div>

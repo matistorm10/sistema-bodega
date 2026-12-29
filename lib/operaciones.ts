@@ -19,7 +19,7 @@ export function etiquetaContrato(c?: { nombre?: string, cliente?: { nombre?: str
   return [cli, refC, c.nombre && c.nombre !== ref ? 'N° ' + c.nombre : ''].filter(Boolean).join(' · ')
 }
 export type Vuelo = { id: string, trabajador_id: string, fecha: string, tipo: string | null, medio: string, aerolinea: string | null, hora: string | null, origen: string | null, destino: string | null, hora_salida: string | null, hora_llegada: string | null, reserva: string | null, notas: string | null, estado: string }
-export const LUGARES = ['Santiago', 'Antofagasta', 'Calama', 'Iquique', 'Concepción', 'La Serena']
+export const LUGARES = ['Santiago', 'Antofagasta', 'Calama', 'Iquique', 'Concepción', 'La Serena', 'Puerto Montt']
 export const ESTADOS_VUELO: Record<string, string> = { por_comprar: 'Por comprar', comprado: 'Comprado' }
 export const resumenVuelo = (v: Vuelo) => `${v.estado === 'por_comprar' ? 'POR COMPRAR · ' : ''}${v.tipo || 'vuelo'} ${v.medio === 'bus' ? 'bus' : v.aerolinea || ''} ${v.origen && v.destino ? v.origen + '→' + v.destino : ''} ${v.hora_salida ? v.hora_salida + (v.hora_llegada ? '-' + v.hora_llegada : '') : v.hora || ''}`.replace(/\s+/g, ' ').trim()
 export const ESTATUS_CONTRATO: Record<string, string> = { carta_aviso: 'Carta de aviso enviada', proceso_finiquito: 'Proceso de finiquito' }
